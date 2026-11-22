@@ -34,6 +34,15 @@ jobs:
       - run: flutter test --no-pub
       - name: Build USB preview
         run: flutter build apk --no-pub --debug --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
+      - name: Verify the packaged APK
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 24 "$apk"
+          unzip -p "$apk" assets/flutter_assets/assets/fonts/OFL.txt | grep -F 'SIL OPEN FONT LICENSE'
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -Z1 "$apk" "lib/$abi/libflutter.so"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: noviman-usb-preview
