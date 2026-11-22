@@ -1,0 +1,297 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+
+import 'api.dart';
+import 'catalog.dart';
+import 'local_store.dart';
+
+class ChapterReader extends StatefulWidget {
+  const ChapterReader({
+    super.key,
+    required this.chapter,
+    required this.mark,
+    required this.owner,
+    required this.store,
+    required this.font,
+    required this.spacing,
+    required this.onExit,
+    required this.onNext,
+    required this.onPrevious,
+    required this.busy,
+  });
+  final Chapter chapter;
+  final Mark? mark;
+  final String owner;
+  final LocalStore store;
+  final double font, spacing;
+  final VoidCallback onExit;
+  final VoidCallback? onNext, onPrevious;
+  final bool busy;
+  @override
+  State<ChapterReader> createState() => _ChapterReaderState();
+}
+
+class _ChapterReaderState extends State<ChapterReader>
+    with WidgetsBindingObserver {
+  final scroll = ScrollController(keepScrollOffset: false),
+      textKey = GlobalKey(),
+      viewport = GlobalKey();
+  late double font, spacing;
+  late int offset, furthest;
+  late bool complete;
+  bool controls = true, restoring = true, storageError = false;
+  Timer? checkpoint;
+  Size? previousSize;
+  double? previousScale;
+  RenderParagraph? get paragraph {
+    final object = textKey.currentContext?.findRenderObject();
+    return object is RenderParagraph && object.hasSize ? object : null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final mark = widget.mark;
+    font = widget.font;
+    spacing = widget.spacing;
+    furthest = mark?.furthest ?? 0;
+    complete = mark?.complete ?? false;
+    offset = mark == null
+        ? 0
+        : mark.revision == widget.chapter.revision
+        ? mark.offset
+        : (mark.fraction * widget.chapter.body.length).round();
+    scroll.addListener(moved);
+    WidgetsBinding.instance.addObserver(this);
+    afterLayout(offset);
+  }
+
+  void afterLayout(int anchor) {
+    restoring = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      final p = paragraph;
+      if (p != null && anchor > 0 && widget.chapter.body.isNotEmpty) {
+        final index = anchor.clamp(0, widget.chapter.body.length - 1);
+        final boxes = p.getBoxesForSelection(
+          TextSelection(baseOffset: index, extentOffset: index + 1),
+        );
+        final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+        if (box != null && boxes.isNotEmpty) {
+          final top = box
+              .globalToLocal(p.localToGlobal(Offset(0, boxes.first.top)))
+              .dy;
+          scroll.jumpTo(
+            (scroll.offset + top).clamp(0.0, scroll.position.maxScrollExtent),
+          );
+        }
+      }
+      restoring = false;
+    });
+  }
+
+  void moved() {
+    if (restoring || !scroll.hasClients) return;
+    final p = paragraph,
+        box = viewport.currentContext?.findRenderObject() as RenderBox?;
+    if (p == null || box == null || !box.hasSize) return;
+    final local = p.globalToLocal(
+      box.localToGlobal(Offset(box.size.width - 25, 1)),
+    );
+    offset = scroll.offset <= 0 ? 0 : p.getPositionForOffset(local).offset;
+    final extent = scroll.position.maxScrollExtent;
+    final progress = extent == 0
+        ? 0
+        : (100 * scroll.offset / extent).round().clamp(0, 100);
+    if (progress > furthest) furthest = progress;
+    checkpoint ??= Timer(const Duration(milliseconds: 500), () {
+      checkpoint = null;
+      save();
+    });
+  }
+
+  Future<void> save() async {
+    try {
+      await widget.store.save(
+        widget.owner,
+        widget.chapter.variant.id,
+        Mark(
+          widget.chapter.revision,
+          offset,
+          furthest,
+          complete,
+          fraction: widget.chapter.body.isEmpty
+              ? 0
+              : offset / widget.chapter.body.length,
+        ),
+      );
+    } catch (_) {
+      if (mounted && !storageError) setState(() => storageError = true);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) save();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final size = MediaQuery.sizeOf(context),
+        scale = MediaQuery.textScalerOf(context).scale(20);
+    if (previousSize != null &&
+        (previousSize != size || previousScale != scale)) {
+      afterLayout(offset);
+    }
+    previousSize = size;
+    previousScale = scale;
+  }
+
+  @override
+  void dispose() {
+    checkpoint?.cancel();
+    save();
+    WidgetsBinding.instance.removeObserver(this);
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> preferences() async {
+    var f = font, s = spacing;
+    final accepted = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, change) => SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('اندازهٔ نوشته · ${fa(f.round())}'),
+              Slider(
+                value: f,
+                min: 16,
+                max: 32,
+                divisions: 8,
+                onChanged: (v) => change(() => f = v),
+              ),
+              const Text('فاصلهٔ خط‌ها'),
+              Slider(
+                value: s,
+                min: 1.3,
+                max: 2.5,
+                divisions: 6,
+                onChanged: (v) => change(() => s = v),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('ذخیره'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    final anchor = offset;
+    setState(() {
+      font = f;
+      spacing = s;
+    });
+    afterLayout(anchor);
+    try {
+      await widget.store.setPreferences(widget.owner, f, s);
+    } catch (_) {
+      if (mounted) setState(() => storageError = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chapter = widget.chapter;
+    return Scaffold(
+      appBar: controls
+          ? AppBar(
+              leading: BackButton(onPressed: widget.onExit),
+              title: Text(
+                'فصل ${fa(chapter.variant.number)} · ${chapter.variant.group}',
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'تنظیمات خواندن',
+                  onPressed: preferences,
+                  icon: const Icon(Icons.text_fields),
+                ),
+              ],
+            )
+          : null,
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (widget.busy) const LinearProgressIndicator(),
+            if (storageError) const Text('ذخیرهٔ موقعیت روی دستگاه انجام نشد.'),
+            Expanded(
+              child: GestureDetector(
+                onTap: () {
+                  final anchor = offset;
+                  setState(() => controls = !controls);
+                  afterLayout(anchor);
+                },
+                child: SizedBox.expand(
+                  key: viewport,
+                  child: SingleChildScrollView(
+                    controller: scroll,
+                    padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+                    child: Text(
+                      chapter.body,
+                      key: textKey,
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(fontSize: font, height: spacing),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (controls)
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: 'فصل بعد',
+                    onPressed: widget.busy ? null : widget.onNext,
+                    icon: const Icon(
+                      Icons.arrow_forward_ios,
+                      textDirection: TextDirection.ltr,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: complete
+                        ? null
+                        : () {
+                            setState(() => complete = true);
+                            save();
+                          },
+                    icon: Icon(complete ? Icons.check_circle : Icons.check),
+                    label: Text(complete ? 'خوانده شده' : 'این فصل را خواندم'),
+                  ),
+                  IconButton(
+                    tooltip: 'فصل قبل',
+                    onPressed: widget.busy ? null : widget.onPrevious,
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new,
+                      textDirection: TextDirection.ltr,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

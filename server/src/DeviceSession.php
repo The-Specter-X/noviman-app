@@ -1,0 +1,25 @@
+<?php
+
+namespace Noviman\Mobile;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Symfony\Component\HttpFoundation\Response;
+
+final class DeviceSession
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        $user = null;
+        if ($request->hasHeader('Authorization')) {
+            $user = Auth::guard('sanctum')->user();
+            abort_unless($request->bearerToken() && $user instanceof MobileAccount
+                && $user->tokenCan('mobile') && $user->tokenCan($user->passwordStamp()), 401);
+        }
+
+        $request->setUserResolver(fn () => $user);
+
+        return $next($request);
+    }
+}
