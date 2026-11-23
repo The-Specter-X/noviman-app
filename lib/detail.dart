@@ -3,6 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
+import 'media.dart';
+import 'features.dart';
+
+import 'package:go_router/go_router.dart';
+
 import 'catalog.dart';
 import 'reader.dart';
 import 'local_store.dart';
@@ -15,7 +20,12 @@ class DetailScreen extends ConsumerStatefulWidget {
   ConsumerState<DetailScreen> createState() => _DetailScreenState();
 }
 
-class _DetailScreenState extends ConsumerState<DetailScreen> {
+class _DetailScreenState extends ConsumerState<DetailScreen>
+    with WidgetsBindingObserver {
+  ComicSession? comic;
+  bool bookmarked = false, bookmarkReady = false;
+  int? preferred, last;
+  bool awaitingCheckout = false;
   final variants = <Variant>[];
   Chapter? active;
   Mark? mark;
@@ -27,12 +37,167 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     nextPage();
+    loadLibrary();
+  }
+
+  Future<void> loadLibrary() async {
+    final s = ref.read(sessionProvider),
+        store = ref.read(storeProvider),
+        n = widget.novel.id;
+    try {
+      final saved = await store.last(s.owner, n);
+      if (mounted) setState(() => last = saved);
+    } catch (_) {}
+    if (s.id == null) return;
+    try {
+      var row = await store.bookmark(s.owner, n);
+      if (row?['dirty'] != 1) {
+        try {
+          final j = await s.api.get('novels/$n/bookmark');
+          if (!mounted) return;
+          if (last == null &&
+              j['last_translation'] is int &&
+              await store.enabled(s.owner)) {
+            if (mounted) setState(() => last = j['last_translation'] as int);
+          }
+          await store.setBookmark(
+            s.owner,
+            n,
+            j['active'] == true,
+            j['group_id'],
+            local: false,
+          );
+          row = await store.bookmark(s.owner, n);
+        } catch (_) {
+          if (row == null) rethrow;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          bookmarked = row?['active'] == 1;
+          preferred = row?['group_id'] as int?;
+          bookmarkReady = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) message(context, problem(e));
+    }
+  }
+
+  Future<void> bookmark({int? group}) async {
+    final s = ref.read(sessionProvider);
+    if (s.id == null) {
+      s.guestBookmark = (
+        novel: widget.novel.id,
+        expires: DateTime.now().add(const Duration(minutes: 15)),
+      );
+      await context.push('/account');
+      if (s.id == null) s.guestBookmark = null;
+      return;
+    }
+    if (!bookmarkReady) {
+      await loadLibrary();
+      return;
+    }
+    final active = group == null ? !bookmarked : bookmarked,
+        g = group ?? preferred;
+    try {
+      await ref
+          .read(storeProvider)
+          .setBookmark(s.owner, widget.novel.id, active, g);
+      if (mounted) {
+        setState(() {
+          bookmarked = active;
+          preferred = g;
+        });
+      }
+    } catch (e) {
+      if (mounted) message(context, problem(e));
+    }
+  }
+
+  Future<void> refreshEntitlements() async {
+    if (loading) return;
+    final count = page;
+    setState(() {
+      variants.clear();
+      page = 0;
+      more = true;
+    });
+    for (var i = 0; i < (count == 0 ? 1 : count) && more && mounted; i++) {
+      await nextPage();
+      if (error != null) break;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed && awaitingCheckout) {
+      refreshEntitlements();
+    }
+  }
+
+  Future<void> jump({int? translation}) async {
+    final number = translation == null
+        ? await showDialog<int>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('رفتن به فصل'),
+              content: TextField(
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                onSubmitted: (v) => Navigator.pop(ctx, int.tryParse(v)),
+                decoration: const InputDecoration(labelText: 'شماره فصل'),
+              ),
+            ),
+          )
+        : null;
+    if (!mounted || (number == null && translation == null)) return;
+    try {
+      final data = await ref
+          .read(sessionProvider)
+          .api
+          .get(
+            'novels/${widget.novel.id}/chapters',
+            query: translation != null
+                ? {'translation': translation}
+                : {'number': number},
+          );
+      final vs = BookPage(data, Variant.from).items;
+      if (!mounted) return;
+      final exact = vs
+          .where((v) => v.id == translation || v.groupId == preferred)
+          .firstOrNull;
+      if (exact != null || vs.length == 1) {
+        await open(exact ?? vs.first);
+        return;
+      }
+      if (vs.isEmpty) {
+        message(context, 'فصل پیدا نشد.');
+        return;
+      }
+      final chosen = await showModalBottomSheet<Variant>(
+        context: context,
+        builder: (ctx) => ListView(
+          shrinkWrap: true,
+          children: [
+            for (final v in vs) variantTile(v, () => Navigator.pop(ctx, v)),
+          ],
+        ),
+      );
+      if (chosen != null && mounted) await open(chosen);
+    } catch (e) {
+      if (mounted) message(context, problem(e));
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     transfer?.cancel();
+    comic?.dispose();
     super.dispose();
   }
 
@@ -63,6 +228,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   void leave() {
     transfer?.cancel();
+    comic?.dispose();
+    comic = null;
     setState(() {
       active = null;
       busy = false;
@@ -71,12 +238,18 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   Future<void> open(Variant v) async {
     if (v.locked) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'این ترجمه قفل است. خرید در نسخهٔ پیش‌نمایش فعال نیست.',
-          ),
-        ),
+      final s = ref.read(sessionProvider);
+      if (s.id == null) {
+        message(context, 'برای خرید ابتدا وارد حساب شوید.');
+        return;
+      }
+      awaitingCheckout = true;
+      await startCheckout(
+        context,
+        s,
+        'unlock',
+        v.id,
+        '${v.title} · ${v.group} · ${fa(v.price)} سکه',
       );
       return;
     }
@@ -87,15 +260,42 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final s = ref.read(sessionProvider), store = ref.read(storeProvider);
     try {
       final chapter = await s.api.read(v, token);
+      if (s.id != null) {
+        try {
+          await store.pull(s.owner, v.id, s.api);
+        } catch (_) {}
+      }
       final saved = await store.read(s.owner, v.id);
       final prefs = await store.preferences(s.owner);
       if (!mounted || token.isCancelled) return;
+      ComicSession? next;
+      if (chapter.segments.isNotEmpty) {
+        final exact = chapter.revision == saved?.revision
+            ? chapter.segments.indexWhere((p) => p.id == saved?.offset)
+            : -1;
+        final first = exact >= 0
+            ? exact
+            : ((saved?.fraction ?? 0) * (chapter.segments.length - 1))
+                  .round()
+                  .clamp(0, chapter.segments.length - 1);
+        next = await ComicSession.open(s.api, chapter, first, token);
+      }
+      if (!mounted || token.isCancelled) {
+        next?.dispose();
+        return;
+      }
+      comic?.dispose();
+      comic = next;
       setState(() {
+        last = v.id;
         active = chapter;
         mark = saved;
         font = prefs.font;
         spacing = prefs.spacing;
       });
+      try {
+        await store.remember(s.owner, widget.novel.id, v.id);
+      } catch (_) {}
     } catch (e) {
       if (mounted && !token.isCancelled) {
         ScaffoldMessenger.of(context)
@@ -177,25 +377,53 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         if (!popped && active != null) leave();
       },
       child: c != null
-          ? ChapterReader(
-              key: ValueKey(c.variant.id),
-              chapter: c,
-              mark: mark,
-              owner: ref.read(sessionProvider).owner,
-              font: font,
-              spacing: spacing,
-              store: ref.read(storeProvider),
-              onExit: leave,
-              onPrevious: variants.any((v) => v.number < c.variant.number)
-                  ? () => neighbor(false)
-                  : null,
-              onNext: more || variants.any((v) => v.number > c.variant.number)
-                  ? () => neighbor(true)
-                  : null,
-              busy: busy || loading,
-            )
+          ? comic != null
+                ? ComicReader(
+                    key: ValueKey(c.variant.id),
+                    session: comic!,
+                    mark: mark,
+                    store: ref.read(storeProvider),
+                    owner: ref.read(sessionProvider).owner,
+                    exit: leave,
+                    previous: busy ? null : () => neighbor(false),
+                    next: busy ? null : () => neighbor(true),
+                  )
+                : ChapterReader(
+                    key: ValueKey(c.variant.id),
+                    chapter: c,
+                    mark: mark,
+                    owner: ref.read(sessionProvider).owner,
+                    font: font,
+                    spacing: spacing,
+                    store: ref.read(storeProvider),
+                    onExit: leave,
+                    onPrevious: variants.any((v) => v.number < c.variant.number)
+                        ? () => neighbor(false)
+                        : null,
+                    onNext:
+                        more || variants.any((v) => v.number > c.variant.number)
+                        ? () => neighbor(true)
+                        : null,
+                    busy: busy || loading,
+                  )
           : Scaffold(
-              appBar: AppBar(title: Text(n.title)),
+              appBar: AppBar(
+                title: Text(n.title),
+                actions: [
+                  IconButton(
+                    tooltip: 'به‌روزرسانی ترجمه‌ها',
+                    onPressed: refreshEntitlements,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  IconButton(
+                    tooltip: 'نشان',
+                    onPressed: bookmark,
+                    icon: Icon(
+                      bookmarked ? Icons.bookmark : Icons.bookmark_outline,
+                    ),
+                  ),
+                ],
+              ),
               body: SafeArea(
                 child: CustomScrollView(
                   slivers: [
@@ -237,6 +465,54 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                               n.synopsis,
                               style: const TextStyle(height: 1.7),
                             ),
+                            Wrap(
+                              children: [
+                                if (last != null)
+                                  TextButton.icon(
+                                    onPressed: () => jump(translation: last),
+                                    icon: const Icon(Icons.play_arrow),
+                                    label: const Text('ادامهٔ خواندن'),
+                                  ),
+                                TextButton(
+                                  onPressed: jump,
+                                  child: const Text('رفتن به فصل'),
+                                ),
+                                TextButton(
+                                  onPressed: () => pushScreen(
+                                    context,
+                                    FeaturePage(
+                                      'دیدگاه‌ها و نقدها',
+                                      'novels/${n.id}/discussion',
+                                      novel: n.id,
+                                    ),
+                                  ),
+                                  child: const Text('دیدگاه‌ها و نقدها'),
+                                ),
+                                if (variants.isNotEmpty &&
+                                    ref.read(sessionProvider).id != null)
+                                  PopupMenuButton<int>(
+                                    tooltip: 'گروه ترجیحی',
+                                    onSelected: (id) => bookmark(group: id),
+                                    itemBuilder: (_) =>
+                                        {
+                                              for (final v in variants)
+                                                v.groupId: v.group,
+                                            }.entries
+                                            .map(
+                                              (e) => CheckedPopupMenuItem(
+                                                checked: e.key == preferred,
+                                                value: e.key,
+                                                child: Text(e.value),
+                                              ),
+                                            )
+                                            .toList(),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('گروه ترجیحی'),
+                                    ),
+                                  ),
+                              ],
+                            ),
                             const Divider(height: 36),
                             Text(
                               'فصل‌ها و ترجمه‌ها',
@@ -273,6 +549,22 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                                 ),
                               ),
                             variantTile(v, () => open(v)),
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: TextButton(
+                                onPressed: () => pushScreen(
+                                  context,
+                                  FeaturePage(
+                                    'گفت‌وگوی ترجمه',
+                                    'novels/${n.id}/discussion',
+                                    novel: n.id,
+                                    translation: v.id,
+                                    query: {'translation': v.id},
+                                  ),
+                                ),
+                                child: const Text('گفت‌وگو'),
+                              ),
+                            ),
                           ],
                         );
                       },

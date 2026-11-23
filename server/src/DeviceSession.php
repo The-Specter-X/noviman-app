@@ -13,7 +13,9 @@ final class DeviceSession
     {
         $user = null;
         if ($request->hasHeader('Authorization')) {
-            $user = Auth::guard('sanctum')->user();
+            $guard = Auth::guard('sanctum');
+            $guard->forgetUser();
+            $user = $guard->user();
             abort_unless($request->bearerToken() && $user instanceof MobileAccount
                 && $user->tokenCan('mobile') && $user->tokenCan($user->passwordStamp()), 401);
         }

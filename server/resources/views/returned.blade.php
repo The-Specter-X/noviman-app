@@ -1,0 +1,1 @@
+<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>بازگشت به نویمَن</title><h1>بازگشت به نویمَن</h1><p>برای مشاهدهٔ وضعیت تراکنش و موجودی به برنامه برگردید.</p></html>

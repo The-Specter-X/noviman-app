@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'api.dart';
+
 import 'package:sqflite/sqflite.dart';
 
 class Mark {
@@ -23,7 +27,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 2,
+      version: 3,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -31,6 +35,7 @@ class LocalStore {
         await db.execute(
           'CREATE TABLE preferences (owner TEXT PRIMARY KEY, font REAL NOT NULL, spacing REAL NOT NULL)',
         );
+        await createSync(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -39,9 +44,32 @@ class LocalStore {
           );
           await db.execute('UPDATE marks SET fraction = furthest / 100.0');
         }
+        if (oldVersion < 3) await createSync(db);
       },
     ),
   );
+  final changes = StreamController<String>.broadcast();
+  static Future<void> createSync(Database db) async {
+    await db.execute(
+      'ALTER TABLE marks ADD COLUMN base INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'ALTER TABLE marks ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'ALTER TABLE marks ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'CREATE TABLE recent (owner TEXT NOT NULL,novel INTEGER NOT NULL, translation INTEGER NOT NULL,PRIMARY KEY(owner,novel))',
+    );
+    await db.execute(
+      'CREATE TABLE sync_options (owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE bookmarks (owner TEXT NOT NULL, novel INTEGER NOT NULL, active INTEGER NOT NULL, group_id INTEGER, seq INTEGER NOT NULL, dirty INTEGER NOT NULL, PRIMARY KEY(owner,novel))',
+    );
+  }
+
   Future<void> close() async => (await _database).close();
 
   Future<Mark?> read(String owner, int translation) async {
@@ -83,6 +111,170 @@ class LocalStore {
           values,
         );
       }
+      if (!owner.endsWith('/guest') && await _enabled(txn, owner)) {
+        await txn.rawUpdate(
+          'UPDATE marks SET dirty=1, seq=seq+1 WHERE owner=? AND translation=?',
+          [owner, translation],
+        );
+      }
+    });
+    changes.add(owner);
+  }
+
+  Future<void> remember(String owner, int novel, int translation) async {
+    await (await _database).insert('recent', {
+      'owner': owner,
+      'novel': novel,
+      'translation': translation,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<int?> last(String owner, int novel) async =>
+      (await (await _database).query(
+            'recent',
+            where: 'owner=? AND novel=?',
+            whereArgs: [owner, novel],
+          )).firstOrNull?['translation']
+          as int?;
+  Future<bool> _enabled(DatabaseExecutor db, String owner) async =>
+      (await db.query(
+        'sync_options',
+        where: 'owner=?',
+        whereArgs: [owner],
+      )).firstOrNull?['enabled'] !=
+      0;
+  Future<bool> enabled(String owner) async => _enabled(await _database, owner);
+  Future<void> enable(String owner, bool value) async {
+    await (await _database).transaction((t) async {
+      await t.insert('sync_options', {
+        'owner': owner,
+        'enabled': value ? 1 : 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (!value) {
+        await t.rawUpdate('UPDATE marks SET dirty=0,seq=seq+1 WHERE owner=?', [
+          owner,
+        ]);
+      }
+    });
+  }
+
+  Future<Map<String, Object?>?> bookmark(String owner, int novel) async =>
+      (await (await _database).query(
+        'bookmarks',
+        where: 'owner=? AND novel=?',
+        whereArgs: [owner, novel],
+      )).firstOrNull;
+  Future<void> setBookmark(
+    String owner,
+    int novel,
+    bool active,
+    int? group, {
+    bool local = true,
+  }) async {
+    await (await _database).transaction((txn) async {
+      final old = (await txn.query(
+        'bookmarks',
+        where: 'owner=? AND novel=?',
+        whereArgs: [owner, novel],
+      )).firstOrNull;
+      if (!local && old?['dirty'] == 1) return;
+      await txn.insert('bookmarks', {
+        'owner': owner,
+        'novel': novel,
+        'active': active ? 1 : 0,
+        'group_id': group,
+        'seq': ((old?['seq'] as int?) ?? 0) + 1,
+        'dirty': local ? 1 : 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    if (local) changes.add(owner);
+  }
+
+  Future<void> flush(String owner, Api api) async {
+    final db = await _database;
+    final queued = await db.query(
+      'bookmarks',
+      where: 'owner=? AND dirty=1',
+      whereArgs: [owner],
+    );
+    for (final b in queued) {
+      await api.client.put<void>(
+        'novels/${b['novel']}/bookmark',
+        data: {'active': b['active'] == 1, 'group_id': b['group_id']},
+      );
+      await db.rawUpdate(
+        'UPDATE bookmarks SET dirty=0 WHERE owner=? AND novel=? AND seq=?',
+        [owner, b['novel'], b['seq']],
+      );
+    }
+    final marks = await db.query(
+      'marks',
+      where: 'owner=? AND dirty=1',
+      whereArgs: [owner],
+    );
+    for (final m in marks) {
+      if (!await enabled(owner)) return;
+      final result = await api.position(m['translation'] as int, {
+        'base': m['base'],
+        'offset': m['offset'],
+        'revision': m['revision'],
+        'fraction': m['fraction'],
+        'complete': m['complete'] == 1,
+        'furthest': m['furthest'],
+      });
+      await _accept(
+        owner,
+        m['translation'] as int,
+        result,
+        expected: m['seq'] as int,
+      );
+    }
+  }
+
+  Future<void> pull(String owner, int id, Api api) async {
+    if (await enabled(owner)) {
+      await _accept(owner, id, await api.position(id, null));
+    }
+  }
+
+  Future<void> _accept(String owner, int id, Json r, {int? expected}) async {
+    final db = await _database;
+    await db.transaction((t) async {
+      if (!await _enabled(t, owner)) return;
+      final old = (await t.query(
+        'marks',
+        where: 'owner=? AND translation=?',
+        whereArgs: [owner, id],
+      )).firstOrNull;
+      if (old != null && (r['base'] as int) < (old['base'] as int)) return;
+      if (old?['dirty'] == 1 && (expected == null || old?['seq'] != expected)) {
+        if (expected != null) {
+          await t.rawUpdate(
+            'UPDATE marks SET base=? WHERE owner=? AND translation=?',
+            [r['base'], owner, id],
+          );
+        }
+        return;
+      }
+      if (r['revision'] == 0 && r['furthest'] == 0 && r['complete'] != true) {
+        return;
+      }
+      final retainLegacy = old != null && r['revision'] == 0;
+      await t.insert('marks', {
+        'owner': owner,
+        'translation': id,
+        'base': r['base'],
+        'seq': old?['seq'] ?? 0,
+        'dirty': 0,
+        'revision': retainLegacy ? old['revision'] : r['revision'],
+        'offset': retainLegacy ? old['offset'] : r['offset'],
+        'fraction': retainLegacy ? old['fraction'] : r['fraction'],
+        'furthest': ((old?['furthest'] as int?) ?? 0).clamp(
+          r['furthest'] as int,
+          100,
+        ),
+        'complete': old?['complete'] == 1 || r['complete'] == true ? 1 : 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
   }
 

@@ -19,6 +19,7 @@ class Session extends ChangeNotifier {
   String get _key => 'session:${origin.origin}';
   Api api;
   int? id;
+  ({int novel, DateTime expires})? guestBookmark;
   String? name;
   String get owner => '${origin.origin}/${id ?? 'guest'}';
 

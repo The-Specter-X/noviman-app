@@ -1,0 +1,709 @@
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'catalog.dart' show Cover, fa, Notice;
+import 'session.dart';
+
+Future<void> pushScreen(BuildContext context, Widget screen) =>
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => screen));
+void message(BuildContext context, String text) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+String stateLabel(Object? s) =>
+    const {
+      'completed': 'انجام شد',
+      'failed': 'پرداخت ناموفق',
+      'created': 'منتظر تأیید',
+      'pending': 'در انتظار پرداخت',
+      'cancelled': 'لغو شد',
+      'insufficient': 'موجودی ناکافی',
+      'price_changed': 'قیمت تغییر کرد',
+      'owned': 'خریداری شده',
+      'unknown': 'در انتظار بررسی',
+      'requesting': 'در حال اتصال',
+    }[s] ??
+    'در انتظار بررسی';
+Future<void> firstParty(Uri origin, String path) async {
+  final dest = origin.resolve(path);
+  if (dest.origin != origin.origin ||
+      dest.userInfo.isNotEmpty ||
+      !path.startsWith('/') ||
+      path.startsWith('//')) {
+    throw const ApiProblem('نشانی معتبر نیست.');
+  }
+  if (!await launchUrl(dest, mode: LaunchMode.externalApplication)) {
+    throw const ApiProblem('مرورگر در دسترس نیست.');
+  }
+}
+
+String operationId() {
+  final rng = Random.secure(),
+      bytes = List.generate(16, (_) => rng.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  final s = bytes.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+  return '${s.substring(0, 8)}-${s.substring(8, 12)}-${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
+}
+
+Future<void> startCheckout(
+  BuildContext context,
+  Session session,
+  String kind,
+  int item,
+  String label,
+) async {
+  if (session.id == null) {
+    message(context, 'برای خرید وارد حساب شوید و سپس دوباره انتخاب کنید.');
+    return;
+  }
+  final api = session.api, id = operationId();
+  try {
+    final wallet = await api.get('wallet');
+    if (!context.mounted) return;
+    if (wallet['mode'] == 'disabled') {
+      message(context, 'خرید در این سرور فعال نیست.');
+      return;
+    }
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ادامه در مرورگر'),
+        content: Text(
+          '$label\nموجودی شما · ${fa(wallet['balance'])} سکه\nپرداخت نهایی است.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('بازگشت'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('باز کردن مرورگر'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !context.mounted || session.api != api) return;
+    final order = (await api.client.post<Json>(
+      'orders',
+      data: {'kind': kind, 'item': item, 'operation': id},
+    )).data!;
+    if (!context.mounted || session.api != api) return;
+    final path = order['path'] as String;
+    if (order['id'] != id || Uri.parse(path).path != '/mobile/checkout/$id') {
+      throw const ApiProblem('پیوند خرید معتبر نیست.');
+    }
+    await firstParty(session.origin, path);
+  } catch (e) {
+    if (!context.mounted) return;
+    try {
+      final order = await api.get('orders/$id');
+      if (context.mounted) {
+        message(context, 'وضعیت سفارش · ${stateLabel(order['state'])}');
+      }
+    } catch (_) {
+      if (context.mounted) message(context, problem(e));
+    }
+  }
+}
+
+class FeaturePage extends ConsumerStatefulWidget {
+  const FeaturePage(
+    this.title,
+    this.path, {
+    super.key,
+    this.query = const {},
+    this.novel,
+    this.translation,
+    this.parent,
+    this.group,
+    this.ticket,
+  });
+  final String title, path;
+  final Map<String, dynamic> query;
+  final int? novel, translation, parent, group, ticket;
+  @override
+  ConsumerState<FeaturePage> createState() => _FeaturePageState();
+}
+
+class _FeaturePageState extends ConsumerState<FeaturePage>
+    with WidgetsBindingObserver {
+  final rows = <Json>[];
+  int page = 0, generation = 0;
+  late Map<String, dynamic> query = Map.of(widget.query);
+  bool busy = false, more = false, mutating = false;
+  Object? error;
+  Json meta = {};
+  final revealed = <int>{};
+  Session get session => ref.read(sessionProvider);
+  bool get thread =>
+      widget.path.endsWith('/discussion') || widget.path.endsWith('/replies');
+  bool get wallet => widget.path == 'wallet';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    load(reset: true);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed && wallet) load(reset: true);
+  }
+
+  Future<void> load({bool reset = false}) async {
+    if (busy && !reset) return;
+    final n = ++generation, requested = reset ? 1 : page + 1;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final data = await session.api.get(
+        widget.path,
+        query: {...query, 'page': requested},
+      );
+      if (!mounted || n != generation) return;
+      setState(() {
+        if (reset) {
+          rows.clear();
+          meta = data;
+        }
+        rows.addAll((data['data'] as List).cast<Json>());
+        page = requested;
+        more = data['more'] == true;
+      });
+    } catch (e) {
+      if (mounted && n == generation) setState(() => error = e);
+    } finally {
+      if (mounted && n == generation) setState(() => busy = false);
+    }
+  }
+
+  Future<void> act(Future<void> Function() action) async {
+    if (mutating) return;
+    if (session.id == null) {
+      message(context, 'برای ادامه وارد حساب شوید.');
+      return;
+    }
+    setState(() => mutating = true);
+    try {
+      await action();
+      if (mounted) await load(reset: true);
+    } catch (e) {
+      if (mounted) message(context, problem(e));
+    } finally {
+      if (mounted) setState(() => mutating = false);
+    }
+  }
+
+  Future<void> post(String path, Object body) => act(() async {
+    await session.api.client.post<void>(path, data: body);
+  });
+  Future<void> compose({
+    int? reply,
+    bool review = false,
+    int? report,
+    bool ticket = false,
+  }) async {
+    if (session.id == null) {
+      message(context, 'برای ارسال وارد حساب شوید.');
+      return;
+    }
+    final draft = await showDialog<ComposeResult>(
+      context: context,
+      builder: (_) => ComposeDialog(
+        subject: ticket && widget.ticket == null,
+        attachment: thread && report == null,
+        title: report != null
+            ? 'گزارش دیدگاه'
+            : review
+            ? 'نوشتن نقد'
+            : ticket
+            ? 'پیام پشتیبانی'
+            : 'نوشتن دیدگاه',
+      ),
+    );
+    if (draft == null || !mounted) return;
+    if (report != null) {
+      await post('comments/$report/report', {'reason': draft.body});
+      return;
+    }
+    if (ticket) {
+      await post(widget.path, {'body': draft.body, 'subject': draft.subject});
+      return;
+    }
+    await act(() async {
+      final data = <String, dynamic>{
+        'body': draft.body,
+        'kind': review ? 'review' : 'comment',
+        'spoiler': draft.spoiler ? 1 : 0,
+        'parent_id': ?reply,
+        'translation_id': ?widget.translation,
+      };
+      if (draft.file != null) {
+        final f = draft.file!;
+        if (await f.length() > 3 * 1024 * 1024) {
+          throw const ApiProblem('حداکثر حجم تصویر ۳ مگابایت است.');
+        }
+        data['image'] = MultipartFile.fromBytes(
+          await f.readAsBytes(),
+          filename: f.name,
+        );
+      }
+      await session.api.client.post<void>(
+        'novels/${widget.novel}/discussion',
+        data: draft.file == null ? data : FormData.fromMap(data),
+      );
+    });
+  }
+
+  Widget row(Json r) {
+    if (r.containsKey('genres')) {
+      final n = Novel.from(r);
+      return ListTile(
+        leading: SizedBox(width: 40, height: 56, child: Cover(n.cover)),
+        title: Text(n.title),
+        subtitle: Text(n.author),
+        onTap: () => context.push('/novels/${n.id}', extra: n),
+      );
+    }
+    if (widget.path == 'groups') {
+      return ListTile(
+        title: Text(r['name']),
+        subtitle: Text(r['bio'], maxLines: 2, overflow: TextOverflow.ellipsis),
+        onTap: () => pushScreen(
+          context,
+          FeaturePage(r['name'], 'groups/${r['id']}', group: r['id']),
+        ),
+      );
+    }
+    if (wallet) {
+      return ListTile(
+        leading: Icon(
+          r['coins'] < 0
+              ? Icons.remove_circle_outline
+              : Icons.add_circle_outline,
+        ),
+        title: Text('${fa(r['coins'])} سکه'),
+        subtitle: Text(r['description']),
+      );
+    }
+    if (widget.path == 'inbox') {
+      return ListTile(
+        title: Text(r['title']),
+        trailing: IconButton(
+          tooltip: 'خواندم',
+          icon: const Icon(Icons.done),
+          onPressed: () => post('inbox/${r['id']}', {}),
+        ),
+      );
+    }
+    if (widget.path == 'tickets') {
+      return ListTile(
+        title: Text(r['subject']),
+        subtitle: Text("${r['reference']} · ${r['status']}"),
+        onTap: () => pushScreen(
+          context,
+          FeaturePage(r['subject'], 'tickets/${r['id']}', ticket: r['id']),
+        ),
+      );
+    }
+    if (!thread) {
+      return ListTile(title: Text(r['author']), subtitle: Text(r['body']));
+    }
+    final id = r['id'] as int,
+        hidden = r['spoiler'] == true && !revealed.contains(id);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(r['author'], style: Theme.of(context).textTheme.titleMedium),
+            if (hidden)
+              TextButton(
+                onPressed: () => setState(() => revealed.add(id)),
+                child: const Text('نمایش اسپویلر'),
+              )
+            else ...[
+              Text(r['body']),
+              if (r['image'] case final String path)
+                Image.network(
+                  session.origin.resolve(path).toString(),
+                  height: 144,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      const Icon(Icons.broken_image_outlined),
+                ),
+            ],
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: () => post('comments/$id/vote', {'value': 1}),
+                  icon: const Icon(Icons.thumb_up_outlined),
+                  label: Text(fa(r['likes'])),
+                ),
+                TextButton.icon(
+                  onPressed: () => post('comments/$id/vote', {'value': -1}),
+                  icon: const Icon(Icons.thumb_down_outlined),
+                  label: Text(fa(r['dislikes'])),
+                ),
+                if (widget.parent == null)
+                  TextButton(
+                    onPressed: () => pushScreen(
+                      context,
+                      FeaturePage(
+                        'پاسخ‌ها',
+                        'comments/$id/replies',
+                        novel: widget.novel,
+                        translation: widget.translation,
+                        parent: id,
+                      ),
+                    ),
+                    child: Text('پاسخ‌ها · ${fa(r['replies'])}'),
+                  ),
+                IconButton(
+                  tooltip: 'گزارش',
+                  onPressed: () => compose(report: id),
+                  icon: const Icon(Icons.flag_outlined),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> header() {
+    if (wallet && meta.isNotEmpty) {
+      return [
+        Text(
+          'موجودی · ${fa(meta['balance'])} سکه',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        if (meta['mode'] == 'disabled')
+          const Text('خرید در این سرور فعال نیست.'),
+        for (final p in meta['packages'])
+          ListTile(
+            title: Text(p['name']),
+            subtitle: Text('${fa(p['coins'])} سکه'),
+            trailing: p['rials'] > 0 ? Text('${fa(p['rials'])} ریال') : null,
+            onTap: meta['mode'] == 'disabled' || p['rials'] == 0
+                ? null
+                : () => act(
+                    () => startCheckout(
+                      context,
+                      session,
+                      'topup',
+                      p['id'],
+                      '${p['name']} · ${fa(p['rials'])} ریال',
+                    ),
+                  ),
+          ),
+        if ((meta['orders'] as List).isNotEmpty) const Divider(),
+        for (final o in meta['orders'])
+          ListTile(
+            title: Text(o['kind'] == 'topup' ? 'افزایش موجودی' : 'خرید ترجمه'),
+            subtitle: Text(stateLabel(o['state'])),
+            trailing: Text('${fa(o['coins'])} سکه'),
+          ),
+        const Divider(),
+        const Text('گردش حساب'),
+      ];
+    }
+    if (widget.group != null && meta.isNotEmpty) {
+      return [
+        Text(meta['bio']),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton(
+            onPressed: () => act(() async {
+              await session.api.client.put<void>(
+                'groups/${widget.group}/follow',
+                data: {'active': meta['following'] != true},
+              );
+            }),
+            child: Text(
+              meta['following'] == true ? 'لغو دنبال‌کردن' : 'دنبال کردن',
+            ),
+          ),
+        ),
+      ];
+    }
+    if (widget.path == 'rankings') {
+      return [
+        DropdownButton<String>(
+          value: query['sort'] ?? 'bookmarks',
+          items:
+              const {
+                    'bookmarks': 'بیشترین نشان',
+                    'readers': 'بیشترین خواننده',
+                    'buyers': 'بیشترین خریدار',
+                    'newest': 'تازه‌ترین',
+                    'oldest': 'قدیمی‌ترین',
+                    'alphabet': 'الفبا',
+                  }.entries
+                  .map(
+                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  )
+                  .toList(),
+          onChanged: (v) {
+            query['sort'] = v;
+            load(reset: true);
+          },
+        ),
+      ];
+    }
+    if (thread) {
+      return [
+        if (widget.parent == null && widget.translation == null)
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final t in ['comments', 'reviews'])
+                ChoiceChip(
+                  label: Text(t == 'reviews' ? 'نقدها' : 'دیدگاه‌ها'),
+                  selected: (query['tab'] ?? 'comments') == t,
+                  onSelected: (_) {
+                    query['tab'] = t;
+                    load(reset: true);
+                  },
+                ),
+            ],
+          ),
+        if (meta['emoji'] case final Map emoji)
+          Wrap(
+            children: [
+              for (final e in emoji.entries)
+                TextButton(
+                  onPressed: () => post('reactions', {
+                    'type': meta['type'],
+                    'target': meta['target'],
+                    'emoji': e.key,
+                  }),
+                  child: Text(
+                    '${e.value} ${fa(meta['reactions'] is Map ? meta['reactions'][e.key] ?? 0 : 0)}',
+                  ),
+                ),
+            ],
+          ),
+        Wrap(
+          children: [
+            TextButton.icon(
+              onPressed: () => compose(
+                reply: widget.parent,
+                review: query['tab'] == 'reviews',
+              ),
+              icon: const Icon(Icons.edit_outlined),
+              label: Text(
+                widget.parent != null
+                    ? 'نوشتن پاسخ'
+                    : query['tab'] == 'reviews'
+                    ? 'نوشتن نقد'
+                    : 'نوشتن دیدگاه',
+              ),
+            ),
+            if (widget.parent == null && widget.translation == null)
+              PopupMenuButton<int>(
+                tooltip: 'ثبت امتیاز',
+                onSelected: (v) =>
+                    post('novels/${widget.novel}/rating', {'score': v}),
+                itemBuilder: (_) => List.generate(
+                  10,
+                  (i) => PopupMenuItem(value: i + 1, child: Text(fa(i + 1))),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('ثبت امتیاز'),
+                ),
+              ),
+          ],
+        ),
+      ];
+    }
+    if (widget.path.startsWith('tickets')) {
+      return [
+        OutlinedButton.icon(
+          onPressed: () => compose(ticket: true),
+          icon: const Icon(Icons.edit),
+          label: Text(widget.ticket == null ? 'درخواست جدید' : 'پاسخ'),
+        ),
+      ];
+    }
+    if (widget.path == 'inbox' && rows.isNotEmpty) {
+      return [
+        TextButton(
+          onPressed: () => post('inbox/all', {}),
+          child: const Text('همه را خواندم'),
+        ),
+      ];
+    }
+    return [];
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.title),
+      actions: [
+        IconButton(
+          tooltip: 'به‌روزرسانی',
+          onPressed: () => load(reset: true),
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      child: RefreshIndicator(
+        onRefresh: () => load(reset: true),
+        child: ListView.builder(
+          padding: const EdgeInsets.all(16),
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: rows.length + 2,
+          itemBuilder: (ctx, i) {
+            if (i == 0) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: header(),
+              );
+            }
+            if (i <= rows.length) return row(rows[i - 1]);
+            if (error != null) {
+              return Notice(problem(error), () => load(reset: rows.isEmpty));
+            }
+            if (busy || mutating) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (more) {
+              return TextButton(onPressed: load, child: const Text('بیشتر'));
+            }
+            return rows.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'هنوز موردی ثبت نشده است.',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                : const SizedBox.shrink();
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+class ComposeResult {
+  ComposeResult(this.body, this.subject, this.spoiler, this.file);
+  final String body, subject;
+  final bool spoiler;
+  final XFile? file;
+}
+
+class ComposeDialog extends StatefulWidget {
+  const ComposeDialog({
+    super.key,
+    required this.title,
+    required this.subject,
+    required this.attachment,
+  });
+  final String title;
+  final bool subject, attachment;
+  @override
+  State<ComposeDialog> createState() => _ComposeDialogState();
+}
+
+class _ComposeDialogState extends State<ComposeDialog> {
+  final body = TextEditingController(), subject = TextEditingController();
+  XFile? file;
+  bool spoiler = false;
+  @override
+  void dispose() {
+    body.dispose();
+    subject.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.subject)
+            TextField(
+              controller: subject,
+              maxLength: 150,
+              decoration: const InputDecoration(labelText: 'موضوع'),
+            ),
+          TextField(
+            controller: body,
+            minLines: 2,
+            maxLines: 5,
+            decoration: const InputDecoration(labelText: 'متن'),
+          ),
+          if (widget.attachment) ...[
+            CheckboxListTile(
+              value: spoiler,
+              onChanged: (v) => setState(() => spoiler = v ?? false),
+              title: const Text('حاوی اسپویلر'),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final picked = await openFile(
+                  acceptedTypeGroups: [
+                    const XTypeGroup(
+                      label: 'تصویر',
+                      mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+                    ),
+                  ],
+                );
+                if (mounted && picked != null) setState(() => file = picked);
+              },
+              icon: const Icon(Icons.attachment),
+              label: Text(file?.name ?? 'انتخاب تصویر'),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('بازگشت'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if ((body.text.trim().isNotEmpty || file != null) &&
+              (!widget.subject || subject.text.trim().isNotEmpty)) {
+            Navigator.pop(
+              context,
+              ComposeResult(
+                body.text.trim(),
+                subject.text.trim(),
+                spoiler,
+                file,
+              ),
+            );
+          }
+        },
+        child: const Text('ارسال'),
+      ),
+    ],
+  );
+}

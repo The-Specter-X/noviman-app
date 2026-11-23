@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'api.dart';
 import 'catalog.dart';
 import 'detail.dart';
+import 'media.dart';
+import 'sync.dart';
 import 'session.dart';
 
 void main() {
@@ -23,6 +25,7 @@ class _BootstrapState extends State<Bootstrap> {
   late Future<Session> loading = load();
   Future<Session> load() async {
     final session = Session(apiOrigin(configuredOrigin, debug: kDebugMode));
+    await ComicSession.sweep();
     await session.restore();
     return session;
   }
@@ -37,7 +40,10 @@ class _BootstrapState extends State<Bootstrap> {
           overrides: [sessionProvider.overrideWithValue(session)],
           child: ListenableBuilder(
             listenable: session,
-            builder: (context, _) => ReaderApp(key: ValueKey(session.owner)),
+            builder: (context, _) => ForegroundSync(
+              key: ValueKey(session.owner),
+              child: const ReaderApp(),
+            ),
           ),
         );
       }

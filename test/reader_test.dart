@@ -121,6 +121,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.positions[2]?.complete, true);
       api.online = false;
+      await tester.ensureVisible(find.text('ترجمه 2'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('ترجمه 2'));
       await tester.pumpAndSettle();
       expect(find.text('متن فصل 2'), findsNothing);

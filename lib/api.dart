@@ -53,8 +53,21 @@ class Variant {
   bool get locked => price > 0 && !owned;
 }
 
+class Panel {
+  Panel.from(Json j)
+    : id = j['id'] as int,
+      width = j['width'] as int,
+      height = j['height'] as int {
+    if (width < 1 || height < 1 || width * height > 16000000) {
+      throw const ApiProblem('ابعاد تصویر معتبر نیست.');
+    }
+  }
+  final int id, width, height;
+}
+
 class Chapter {
-  Chapter(this.variant, this.revision, this.body);
+  Chapter(this.variant, this.revision, this.body, {this.segments = const []});
+  final List<Panel> segments;
   final Variant variant;
   final int revision;
   final String body;
@@ -116,11 +129,31 @@ class Api {
     final json = await _json(
       'translations/${variant.id}/content',
       cancel: cancel,
+      query: {'format': 'segments'},
     );
     if (json['id'] != variant.id) {
       throw const ApiProblem('نسخهٔ فصل تغییر کرده است.');
     }
-    return Chapter(variant, json['revision'] as int, json['body'] as String);
+    final segments =
+        (json['segments'] as List?)?.cast<Json>().map(Panel.from).toList() ??
+        <Panel>[];
+    return Chapter(
+      variant,
+      json['revision'] as int,
+      segments.isEmpty ? json['body'] as String : '',
+      segments: segments,
+    );
+  }
+
+  Future<Json> get(String path, {Map<String, dynamic>? query}) async =>
+      (await client.get<Json>(path, queryParameters: query)).data!;
+  Future<Json> position(int id, Json? mark) async {
+    if (mark == null) return get('translations/$id/position');
+    return (await client.put<Json>(
+      'translations/$id/position',
+      data: mark,
+      options: Options(validateStatus: (s) => s == 200 || s == 409),
+    )).data!;
   }
 
   Future<Json> login(String name, String pass) =>

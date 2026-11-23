@@ -1,0 +1,141 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'catalog.dart' show Notice;
+
+class Filters extends StatefulWidget {
+  const Filters(this.api, this.current, {super.key});
+  final Api api;
+  final Json current;
+  @override
+  State<Filters> createState() => _FiltersState();
+}
+
+class _FiltersState extends State<Filters> {
+  late final Json values = Map.of(widget.current);
+  late Future<Json> options = widget.api.get('filters');
+  late final min = TextEditingController(text: values['min']?.toString() ?? '');
+  @override
+  void dispose() {
+    min.dispose();
+    super.dispose();
+  }
+
+  Widget choice(String key, String name, Map<dynamic, dynamic> options) =>
+      DropdownButtonFormField<String>(
+        initialValue: values[key]?.toString() ?? '',
+        decoration: InputDecoration(labelText: name),
+        isExpanded: true,
+        items: [
+          const DropdownMenuItem(value: '', child: Text('همه')),
+          for (final e in options.entries)
+            DropdownMenuItem(
+              value: e.key.toString(),
+              child: Text(e.value.toString(), overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) {
+          setState(() {
+            if (v == null || v.isEmpty) {
+              values.remove(key);
+            } else {
+              values[key] = v;
+            }
+          });
+        },
+      );
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('فیلتر و ترتیب')),
+    body: SafeArea(
+      child: FutureBuilder(
+        future: options,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return Notice(
+              problem(snap.error),
+              () => setState(() => options = widget.api.get('filters')),
+            );
+          }
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final data = snap.requireData;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              choice('sort', 'ترتیب', {
+                'updated': 'به‌روزشده',
+                'newest': 'تازه‌ترین',
+                'popular': 'محبوب',
+                'rating': 'امتیاز',
+                'alphabet': 'الفبا',
+              }),
+              choice('status', 'وضعیت', data['statuses']),
+              choice('group', 'گروه', {
+                for (final e in data['groups']) e['id']: e['name'],
+              }),
+              const SizedBox(height: 16),
+              const Text('ژانر'),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final g in data['genres'])
+                    FilterChip(
+                      label: Text(g['name']),
+                      selected: ((values['genre[]'] as List?) ?? []).contains(
+                        g['id'],
+                      ),
+                      onSelected: (v) => setState(() {
+                        final list = List<int>.of(
+                          (values['genre[]'] as List?)?.cast<int>() ?? [],
+                        );
+                        if (v) {
+                          list.add(g['id']);
+                        } else {
+                          list.remove(g['id']);
+                        }
+                        values['genre[]'] = list;
+                      }),
+                    ),
+                ],
+              ),
+              TextField(
+                controller: min,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'حداقل تعداد فصل'),
+              ),
+              CheckboxListTile(
+                title: const Text('پنهان کردن نشان‌شده‌ها'),
+                value: values['hide'] == '1',
+                onChanged: (v) => setState(() {
+                  if (v == true) {
+                    values['hide'] = '1';
+                  } else {
+                    values.remove('hide');
+                  }
+                }),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final n = int.tryParse(min.text);
+                  if (n == null || n < 1) {
+                    values.remove('min');
+                  } else {
+                    values['min'] = n;
+                  }
+                  Navigator.pop(context, values);
+                },
+                child: const Text('اعمال فیلتر'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, <String, dynamic>{}),
+                child: const Text('پاک کردن فیلترها'),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}

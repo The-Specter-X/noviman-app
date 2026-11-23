@@ -7,12 +7,16 @@ use App\Models\Translation;
 use App\Services\Persian;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 final class CatalogController
 {
     public function index(Request $request)
     {
         $data = $request->validate(['q' => 'nullable|string|max:120', 'page' => 'integer|min:1']);
+        if ($request->hasAny(['sort', 'group', 'genre', 'min', 'status', 'hide'])) {
+            return self::page(app(\App\Http\Controllers\CatalogController::class)->browse($request)->getData()['novels']);
+        }
         $query = Novel::catalog();
         if (! empty($data['q'])) {
             $term = strtr(Persian::normalize($data['q']), ['!' => '!!', '%' => '!%', '_' => '!_']);
@@ -20,6 +24,11 @@ final class CatalogController
         }
         $page = $query->orderByDesc('last_release_at')->orderBy('id')->simplePaginate(24);
 
+        return self::page($page);
+    }
+
+    public static function page($page): array
+    {
         return ['data' => $page->getCollection()->map(fn ($n) => [
             'id' => $n->id, 'title' => $n->title, 'author' => $n->author, 'synopsis' => $n->synopsis,
             'cover' => $n->cover, 'chapters' => (int) $n->available_chapters,
@@ -31,7 +40,7 @@ final class CatalogController
     {
         $request->validate(['page' => 'integer|min:1']);
         $novel = Novel::published()->findOrFail($id);
-        $page = $novel->chapters()->whereHas('translations', fn ($q) => $q->published())
+        $page = $novel->chapters()->when($request->filled('number'), fn ($q) => $q->where('number', $request->integer('number')))->when($request->filled('translation'), fn ($q) => $q->whereHas('translations', fn ($q) => $q->published()->whereKey($request->integer('translation'))))->whereHas('translations', fn ($q) => $q->published())
             ->with(['translations' => fn ($q) => $q->published()
                 ->select('id', 'chapter_id', 'group_id', 'title', 'coin_price')
                 ->with('group:id,name')->orderBy('group_id')])
@@ -57,9 +66,27 @@ final class CatalogController
             abort_unless($translation->isPublished(), 404);
             abort_unless($translation->canRead($request->user()), 403);
 
+            $segments = DB::table('mobile_comic_segments')->where('translation_id', $id)->where('revision', $translation->version)->orderBy('position')->get(['id', 'width', 'height']);
+            if ($segments->isNotEmpty()) {
+                abort_unless($request->query('format') === 'segments', 406);
+
+                return response()->json(['id' => $id, 'revision' => $translation->version, 'segments' => $segments])->header('Cache-Control', 'private, no-store');
+            }
+
             return response()->json(['id' => $translation->id, 'revision' => $translation->version,
                 'body' => Translation::whereKey($id)->value('body')])
                 ->header('Cache-Control', 'private, no-store');
         });
+    }
+
+    public function segment(Request $request, int $id, int $revision, int $segment)
+    {
+        $t = Translation::published()->with('chapter.novel')->findOrFail($id, ['id', 'chapter_id', 'state', 'published_at', 'coin_price', 'version']);
+        abort_unless($t->canRead($request->user()), 403);
+        abort_unless($t->version === $revision, 404);
+        $file = DB::table('mobile_comic_segments')->where(['id' => $segment, 'translation_id' => $id, 'revision' => $revision])->value('file');
+        abort_unless($file && Storage::disk('local')->exists($file), 404);
+
+        return Storage::disk('local')->response($file, 'panel.webp', ['Content-Type' => 'image/webp', 'Cache-Control' => 'private, no-store'], 'inline');
     }
 }

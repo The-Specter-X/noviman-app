@@ -4,6 +4,12 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import 'api.dart';
+import 'media.dart';
+import 'features.dart';
+import 'filters.dart';
+
+import 'dart:typed_data';
+
 import 'session.dart';
 
 String fa(int number) => number
@@ -34,23 +40,37 @@ class Notice extends StatelessWidget {
   );
 }
 
-class Cover extends ConsumerWidget {
+class Cover extends ConsumerStatefulWidget {
   const Cover(this.number, {super.key});
   final int number;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ClipRRect(
+  ConsumerState<Cover> createState() => _CoverState();
+}
+
+class _CoverState extends ConsumerState<Cover> {
+  late Future<Uint8List> bytes = load();
+  Future<Uint8List> load() =>
+      CoverCache.read(ref.read(sessionProvider).origin, widget.number);
+  @override
+  void didUpdateWidget(Cover old) {
+    super.didUpdateWidget(old);
+    if (old.number != widget.number) bytes = load();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(8),
     child: ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHigh,
-      child: SvgPicture.network(
-        ref
-            .read(sessionProvider)
-            .origin
-            .resolve('/assets/covers/$number.svg')
-            .toString(),
-        fit: BoxFit.cover,
-        excludeFromSemantics: true,
-        errorBuilder: (_, _, _) => const Center(child: Icon(Icons.menu_book)),
+      child: FutureBuilder(
+        future: bytes,
+        builder: (context, snap) => snap.hasData
+            ? SvgPicture.memory(
+                snap.requireData,
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+              )
+            : const Center(child: Icon(Icons.menu_book)),
       ),
     ),
   );
@@ -68,6 +88,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   int generation = 0, page = 0;
   bool busy = true, more = false;
   String query = '';
+  Json filters = {};
   Object? error;
   @override
   void initState() {
@@ -95,7 +116,16 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       error = null;
     });
     try {
-      final data = await ref.read(sessionProvider).api.novels(query, page + 1);
+      final api = ref.read(sessionProvider).api;
+      final data = filters.isEmpty
+          ? await api.novels(query, page + 1)
+          : BookPage(
+              await api.get(
+                'novels',
+                query: {...filters, 'q': query, 'page': page + 1},
+              ),
+              Novel.from,
+            );
       if (!mounted || request != generation) return;
       setState(() {
         novels.addAll(data.items);
@@ -117,9 +147,62 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
+      drawer: Drawer(
+        child: SafeArea(
+          child: ListView(
+            children: [
+              ListTile(
+                title: Text('نویمَن', style: theme.textTheme.headlineSmall),
+              ),
+              for (final entry in [
+                ('رتبه‌بندی', 'rankings', Icons.leaderboard_outlined),
+                ('گروه‌های ترجمه', 'groups', Icons.groups_outlined),
+                if (ref.read(sessionProvider).id != null) ...[
+                  ('نشان‌ها', 'library', Icons.bookmarks_outlined),
+                  ('صندوق پیام', 'inbox', Icons.notifications_outlined),
+                  ('کیف پول', 'wallet', Icons.account_balance_wallet_outlined),
+                  ('پشتیبانی', 'tickets', Icons.support_agent),
+                ],
+              ])
+                ListTile(
+                  leading: Icon(entry.$3),
+                  title: Text(entry.$1),
+                  onTap: () {
+                    Navigator.pop(context);
+                    pushScreen(context, FeaturePage(entry.$1, entry.$2));
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: const Text('حساب کاربری'),
+                onTap: () {
+                  Navigator.pop(context);
+                  context.push('/account');
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
       appBar: AppBar(
         title: const Text('نویمَن'),
         actions: [
+          IconButton(
+            tooltip: 'فیلتر و ترتیب',
+            icon: Icon(filters.isEmpty ? Icons.tune : Icons.filter_alt),
+            onPressed: () async {
+              final result = await Navigator.of(context).push<Json>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      Filters(ref.read(sessionProvider).api, filters),
+                ),
+              );
+              if (mounted && result != null) {
+                filters = result;
+                load(reset: true);
+              }
+            },
+          ),
           IconButton(
             tooltip: 'حساب کاربری',
             onPressed: () => context.push('/account'),
@@ -339,6 +422,57 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 },
               ),
             ],
+            if (s.id != null) ...[
+              ListTile(
+                title: const Text('کیف پول و تاریخچه'),
+                onTap: () =>
+                    pushScreen(context, const FeaturePage('کیف پول', 'wallet')),
+              ),
+              FutureBuilder(
+                future: ref.read(storeProvider).enabled(s.owner),
+                builder: (context, snap) => SwitchListTile(
+                  title: const Text('همگام‌سازی موقعیت خواندن'),
+                  value: snap.data ?? false,
+                  onChanged: !snap.hasData
+                      ? null
+                      : (v) async {
+                          await ref.read(storeProvider).enable(s.owner, v);
+                          if (mounted) setState(() {});
+                        },
+                ),
+              ),
+            ],
+            for (final link
+                in s.id == null
+                    ? [
+                        ('ثبت نام', '/register'),
+                        ('بازیابی رمز', '/forgot-password'),
+                      ]
+                    : [
+                        ('مدیریت حساب', '/account'),
+                        ('تأیید ایمیل', '/verify-email'),
+                      ])
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await firstParty(s.origin, link.$2);
+                  } catch (e) {
+                    if (context.mounted) message(context, problem(e));
+                  }
+                },
+                child: Text(link.$1),
+              ),
+            TextButton(
+              onPressed: () async {
+                try {
+                  await CoverCache.clear();
+                  if (context.mounted) message(context, 'تصاویر جلد پاک شدند.');
+                } catch (e) {
+                  if (context.mounted) message(context, problem(e));
+                }
+              },
+              child: const Text('پاک کردن حافظهٔ جلدها'),
+            ),
             if (error != null) Text(error!),
             const SizedBox(height: 20),
             FilledButton(
