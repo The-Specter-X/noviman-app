@@ -13,6 +13,41 @@ import 'reader.dart';
 import 'local_store.dart';
 import 'session.dart';
 
+class RestoredDetail extends ConsumerStatefulWidget {
+  const RestoredDetail({super.key, required this.id});
+  final int id;
+  @override
+  ConsumerState<RestoredDetail> createState() => _RestoredDetailState();
+}
+
+class _RestoredDetailState extends ConsumerState<RestoredDetail> {
+  late Future<Novel> novel = load();
+
+  Future<Novel> load() async {
+    final api = ref.read(sessionProvider).api;
+    return Novel.from(await api.get('novels/${widget.id}'));
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: novel,
+    builder: (context, snap) {
+      if (snap.hasData) return DetailScreen(novel: snap.requireData);
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(
+          child: snap.hasError
+              ? Notice(
+                  problem(snap.error),
+                  () => setState(() => novel = load()),
+                )
+              : const CircularProgressIndicator(),
+        ),
+      );
+    },
+  );
+}
+
 class DetailScreen extends ConsumerStatefulWidget {
   const DetailScreen({super.key, required this.novel});
   final Novel novel;
@@ -21,7 +56,23 @@ class DetailScreen extends ConsumerStatefulWidget {
 }
 
 class _DetailScreenState extends ConsumerState<DetailScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, RestorationMixin {
+  final restoredTranslation = RestorableIntN(null);
+
+  @override
+  String get restorationId => 'novel-${widget.novel.id}';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(restoredTranslation, 'current');
+    final id = restoredTranslation.value;
+    if (id != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) jump(translation: id, restore: true);
+      });
+    }
+  }
+
   ComicSession? comic;
   bool bookmarked = false, bookmarkReady = false;
   int? preferred, last;
@@ -153,7 +204,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
   }
 
-  Future<void> jump({int? translation}) async {
+  Future<void> jump({int? translation, bool restore = false}) async {
     final number = translation == null
         ? await showDialog<int>(
             context: context,
@@ -182,8 +233,20 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       final vs = BookPage(data, Variant.from).items;
       if (!mounted) return;
       final exact = vs
-          .where((v) => v.id == translation || v.groupId == preferred)
+          .where(
+            (v) => translation == null
+                ? v.groupId == preferred
+                : v.id == translation,
+          )
           .firstOrNull;
+      if (restore) {
+        if (exact != null && !exact.locked) {
+          await open(exact);
+        } else {
+          restoredTranslation.value = null;
+        }
+        return;
+      }
       if (exact != null || vs.length == 1) {
         await open(exact ?? vs.first);
         return;
@@ -209,6 +272,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
 
   @override
   void dispose() {
+    restoredTranslation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     transfer?.cancel();
     comic?.dispose();
@@ -244,6 +308,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     transfer?.cancel();
     comic?.dispose();
     comic = null;
+    restoredTranslation.value = null;
     setState(() {
       active = null;
       busy = false;
@@ -304,6 +369,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       comic = next;
       setState(() {
         last = v.id;
+        restoredTranslation.value = v.id;
         active = chapter;
         mark = saved;
         font = prefs.font;

@@ -37,6 +37,11 @@ final class CatalogController
         return ['id' => $n->id, 'title' => $n->title, 'author' => $n->author, 'synopsis' => $n->synopsis, 'cover' => $n->cover, 'chapters' => (int) $n->available_chapters, 'genres' => $n->genres->pluck('name')];
     }
 
+    public function detail(int $id): array
+    {
+        return self::summary(Novel::catalog()->findOrFail($id));
+    }
+
     public function chapters(Request $request, int $id)
     {
         $request->validate(['page' => 'integer|min:1']);

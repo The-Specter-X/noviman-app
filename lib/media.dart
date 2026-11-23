@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -44,10 +45,38 @@ class ComicSession extends ChangeNotifier {
     )..focus = first;
     try {
       await session.fetch(first, admission);
+      await session.validateFirst(first);
       return session;
     } catch (_) {
       session.dispose();
       rethrow;
+    }
+  }
+
+  Future<void> validateFirst(int index) async {
+    final panel = chapter.segments[index];
+    final buffer = await ui.ImmutableBuffer.fromFilePath(received[index]!.path);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        if (descriptor.width != panel.width ||
+            descriptor.height != panel.height) {
+          throw const ApiProblem('ابعاد تصویر با مشخصات فصل هماهنگ نیست.');
+        }
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: min(64, panel.width),
+        );
+        try {
+          final frame = await codec.getNextFrame();
+          frame.image.dispose();
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
     }
   }
 

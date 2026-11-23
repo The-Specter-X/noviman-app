@@ -42,7 +42,7 @@ class _BootstrapState extends State<Bootstrap> {
             listenable: session,
             builder: (context, _) => ForegroundSync(
               key: ValueKey(session.owner),
-              child: const ReaderApp(),
+              child: ReaderApp(owner: session.owner),
             ),
           ),
         );
@@ -94,20 +94,27 @@ ThemeData readerTheme() {
 }
 
 class ReaderApp extends StatefulWidget {
-  const ReaderApp({super.key});
+  const ReaderApp({super.key, this.owner = 'guest'});
+  final String owner;
   @override
   State<ReaderApp> createState() => _ReaderAppState();
 }
 
 class _ReaderAppState extends State<ReaderApp> {
   late final routes = GoRouter(
+    restorationScopeId: 'navigation-${widget.owner}',
     routes: [
       GoRoute(path: '/', builder: (_, _) => const CatalogScreen()),
       GoRoute(path: '/account', builder: (_, _) => const AccountScreen()),
       GoRoute(
         path: '/novels/:id',
-        redirect: (_, s) => s.extra is Novel ? null : '/',
-        builder: (_, s) => DetailScreen(novel: s.extra! as Novel),
+        builder: (_, s) {
+          final novel = s.extra;
+          if (novel is Novel) return DetailScreen(novel: novel);
+          final id = int.tryParse(s.pathParameters['id'] ?? '');
+          if (id == null) return const CatalogScreen();
+          return RestoredDetail(id: id);
+        },
       ),
     ],
   );
@@ -121,6 +128,7 @@ class _ReaderAppState extends State<ReaderApp> {
   Widget build(BuildContext context) => MaterialApp.router(
     title: 'نویمَن',
     routerConfig: routes,
+    restorationScopeId: 'noviman-${widget.owner}',
     debugShowCheckedModeBanner: false,
     theme: readerTheme(),
     locale: const Locale('fa'),

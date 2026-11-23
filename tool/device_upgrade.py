@@ -27,6 +27,8 @@ class Catalog(BaseHTTPRequestHandler):
         pages = {"/api/v1/novels": [NOVEL], "/api/v1/novels/1/chapters": [VARIANT]}
         if path in pages:
             body = json.dumps(dict(data=pages[path], more=False)).encode()
+        elif path == "/api/v1/novels/1":
+            body = json.dumps(NOVEL).encode()
         elif path == "/api/v1/translations/1/content":
             body = json.dumps(dict(id=1, revision=1, body=TEXT)).encode()
         elif path == "/assets/covers/1.svg":
@@ -50,7 +52,12 @@ def click(label):
     while time.monotonic() < deadline:
         adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
         xml = adb("exec-out", "cat", "/sdcard/window.xml")
-        for node in ElementTree.fromstring(xml).iter("node"):
+        try:
+            tree = ElementTree.fromstring(xml)
+        except ElementTree.ParseError:
+            time.sleep(.4)
+            continue
+        for node in tree.iter("node"):
             if label in (node.get("content-desc", "") + node.get("text", "")):
                 x, y, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
                 adb("shell", "input", "tap", str((x+x2)//2), str((y+y2)//2))

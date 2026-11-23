@@ -27,7 +27,12 @@ final class CheckoutController
 
     private function price($p, string $mode): int
     {
-        return $mode === 'simulator' ? $p->coins * 1000 : (int) (config('noviman-mobile.prices')[$p->id] ?? 0);
+        if ($mode === 'simulator') {
+            return $p->coins * 1000;
+        }
+        $rials = config('noviman-mobile.prices')[$p->id] ?? null;
+
+        return is_int($rials) && $rials > 0 ? $rials : 0;
     }
 
     public function create(Request $r)

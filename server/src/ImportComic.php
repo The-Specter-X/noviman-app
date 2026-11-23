@@ -59,7 +59,8 @@ final class ImportComic extends Command
                                 $gray = (($color >> 16) & 255) + (($color >> 8) & 255) + ($color & 255);
                                 if ($last !== null) {
                                     $score += abs($gray - $last);
-                                }$last = $gray;
+                                }
+                                $last = $gray;
                             }
                             if ($score <= $best) {
                                 $cut = $y;

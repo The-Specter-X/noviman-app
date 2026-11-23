@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -91,6 +92,9 @@ void main() {
     final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => http.close(force: true));
     final hits = <int>[];
+    final bytes = base64Decode(
+      'UklGRkwAAABXRUJQVlA4IEAAAACwBQCdASpkAGQAPm02mUmkIyKhIKgAgA2JaW7hc+AAY2upvcReWAa6m9xF5YBrqb3EXlgGngAA/v+DYAAAAAAA',
+    );
     bool available = false;
     http.listen((r) async {
       final id = int.parse(r.uri.pathSegments.last);
@@ -98,7 +102,7 @@ void main() {
       if (id == 2 && !available) {
         r.response.statusCode = 503;
       } else {
-        r.response.add([82, 73, 70, 70, id]);
+        r.response.add(bytes);
       }
       await r.response.close();
     });
@@ -131,7 +135,7 @@ void main() {
     await session.fill();
     expect(session.error, isNotNull);
     expect(session.received.keys, [0]);
-    expect(await session.received[0]!.readAsBytes(), [82, 73, 70, 70, 1]);
+    expect(await session.received[0]!.readAsBytes(), bytes);
     available = true;
     await session.fill();
     expect(hits, [1, 2, 2, 3]);
