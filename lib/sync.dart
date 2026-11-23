@@ -16,7 +16,7 @@ class ForegroundSync extends ConsumerStatefulWidget {
 class _ForegroundSyncState extends ConsumerState<ForegroundSync>
     with WidgetsBindingObserver {
   StreamSubscription<String>? updates;
-  Timer? timer;
+  Timer? timer, retry;
   bool active = true, running = false, again = false;
   late final Session session;
   late final LocalStore store;
@@ -44,7 +44,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
     }
   }
 
-  Future<void> flush() async {
+  Future<void> flush({bool allowRetry = true}) async {
     if (!mounted || !active || session.owner != owner) return;
     if (running) {
       again = true;
@@ -57,7 +57,12 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
         await store.flush(owner, session.api);
       } while (again && mounted && active && session.owner == owner);
     } catch (_) {
-      /* Durable queue retries on the next foreground event. */
+      if (allowRetry && mounted && active && session.owner == owner) {
+        retry ??= Timer(const Duration(seconds: 8), () {
+          retry = null;
+          flush(allowRetry: false);
+        });
+      }
     } finally {
       running = false;
     }
@@ -74,6 +79,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
     WidgetsBinding.instance.removeObserver(this);
     updates?.cancel();
     timer?.cancel();
+    retry?.cancel();
     super.dispose();
   }
 

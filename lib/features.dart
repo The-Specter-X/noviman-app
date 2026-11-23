@@ -99,6 +99,7 @@ Future<void> startCheckout(
     if (order['id'] != id || Uri.parse(path).path != '/mobile/checkout/$id') {
       throw const ApiProblem('پیوند خرید معتبر نیست.');
     }
+    session.lastOrder = id;
     await firstParty(session.origin, path);
   } catch (e) {
     if (!context.mounted) return;
@@ -271,6 +272,22 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
   }
 
   Widget row(Json r) {
+    if (r['novel'] case final Json book) {
+      final n = Novel.from(book);
+      return ListTile(
+        leading: SizedBox(width: 40, height: 56, child: Cover(n.cover)),
+        title: Text(n.title),
+        subtitle: Text('فصل ${fa(r['number'])} · ${r['group']}'),
+        trailing: Text(
+          widget.path == 'owned'
+              ? 'خریداری‌شده'
+              : r['price'] == 0
+              ? 'رایگان'
+              : '${fa(r['price'])} سکه',
+        ),
+        onTap: () => context.push('/novels/${n.id}', extra: n),
+      );
+    }
     if (r.containsKey('genres')) {
       final n = Novel.from(r);
       return ListTile(
@@ -394,6 +411,14 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
         Text(
           'موجودی · ${fa(meta['balance'])} سکه',
           style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        ListTile(
+          leading: const Icon(Icons.collections_bookmark_outlined),
+          title: const Text('ترجمه‌های خریداری‌شده'),
+          onTap: () => pushScreen(
+            context,
+            const FeaturePage('ترجمه‌های خریداری‌شده', 'owned'),
+          ),
         ),
         if (meta['mode'] == 'disabled')
           const Text('خرید در این سرور فعال نیست.'),

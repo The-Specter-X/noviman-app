@@ -15,7 +15,14 @@ use Tests\TestCase;
 
 class WalletRaceTest extends TestCase
 {
-    use DatabaseMigrations;
+    use DatabaseMigrations {runDatabaseMigrations as private migrateRaceDatabase; }
+
+    public function runDatabaseMigrations(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->migrateRaceDatabase();
+        }
+    }
 
     public function test_independent_database_connections_cannot_overspend(): void
     {

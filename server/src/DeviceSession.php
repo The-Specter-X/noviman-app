@@ -22,6 +22,9 @@ final class DeviceSession
 
         $request->setUserResolver(fn () => $user);
 
-        return $next($request);
+        $response = $next($request);
+        $response->headers->set('Cache-Control', 'private, no-store');
+
+        return $response;
     }
 }

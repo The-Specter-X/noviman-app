@@ -120,6 +120,20 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
 
   Future<void> refreshEntitlements() async {
     if (loading) return;
+    final session = ref.read(sessionProvider), id = session.lastOrder;
+    if (awaitingCheckout && id != null) {
+      try {
+        final status = await session.api.get('orders/$id');
+        await session.api.get('wallet');
+        if (mounted && session.lastOrder == id) {
+          message(context, stateLabel(status['state']));
+          awaitingCheckout = false;
+        }
+      } catch (_) {
+        /* A manual refresh can retry the status read. */
+      }
+    }
+    if (!mounted || loading) return;
     final count = page;
     setState(() {
       variants.clear();
@@ -258,15 +272,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     transfer = token;
     setState(() => busy = true);
     final s = ref.read(sessionProvider), store = ref.read(storeProvider);
+    final owner = s.owner, api = s.api, signed = s.id != null;
     try {
-      final chapter = await s.api.read(v, token);
-      if (s.id != null) {
+      final chapter = await api.read(v, token);
+      if (!mounted || token.isCancelled || s.owner != owner) return;
+      if (signed) {
         try {
-          await store.pull(s.owner, v.id, s.api);
+          await store.pull(owner, v.id, api);
         } catch (_) {}
       }
-      final saved = await store.read(s.owner, v.id);
-      final prefs = await store.preferences(s.owner);
+      final saved = await store.read(owner, v.id);
+      final prefs = await store.preferences(owner);
       if (!mounted || token.isCancelled) return;
       ComicSession? next;
       if (chapter.segments.isNotEmpty) {
@@ -278,7 +294,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
             : ((saved?.fraction ?? 0) * (chapter.segments.length - 1))
                   .round()
                   .clamp(0, chapter.segments.length - 1);
-        next = await ComicSession.open(s.api, chapter, first, token);
+        next = await ComicSession.open(api, chapter, first, token);
       }
       if (!mounted || token.isCancelled) {
         next?.dispose();
@@ -294,7 +310,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         spacing = prefs.spacing;
       });
       try {
-        await store.remember(s.owner, widget.novel.id, v.id);
+        await store.remember(owner, widget.novel.id, v.id);
       } catch (_) {}
     } catch (e) {
       if (mounted && !token.isCancelled) {
@@ -319,7 +335,22 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         )
         .toList();
     var candidates = nearby();
-    if (candidates.isEmpty && forward && more) {
+    if (!variants.any((v) => v.id == current.variant.id)) {
+      try {
+        final json = await ref
+            .read(sessionProvider)
+            .api
+            .get(
+              'novels/${widget.novel.id}/chapters',
+              query: {(forward ? 'after' : 'before'): current.variant.number},
+            );
+        if (!mounted || active != current) return;
+        candidates = BookPage(json, Variant.from).items;
+      } catch (e) {
+        if (mounted) message(context, problem(e));
+        return;
+      }
+    } else if (candidates.isEmpty && forward && more) {
       await nextPage();
       if (!mounted || active != current) return;
       if (error != null) {

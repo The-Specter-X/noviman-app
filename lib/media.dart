@@ -32,9 +32,10 @@ class ComicSession extends ChangeNotifier {
     Api api,
     Chapter chapter,
     int first,
-    CancelToken admission,
-  ) async {
-    final parent = await root();
+    CancelToken admission, {
+    Directory? temporaryRoot,
+  }) async {
+    final parent = temporaryRoot ?? await root();
     await parent.create(recursive: true);
     final session = ComicSession._(
       api,
@@ -75,18 +76,20 @@ class ComicSession extends ChangeNotifier {
     downloading = true;
     error = null;
     try {
-      for (
-        var i = 0;
-        i < chapter.segments.length && foreground && !cancel.isCancelled;
-        i++
-      ) {
-        final next = [
-          for (var n = 0; n < chapter.segments.length; n++)
-            (focus + n) % chapter.segments.length,
-        ].where((j) => !received.containsKey(j)).firstOrNull;
-        if (next == null) break;
-        await fetch(next, cancel);
-        if (!cancel.isCancelled) notifyListeners();
+      var cursor = focus;
+      var initialFocus = focus;
+      while (received.length < chapter.segments.length &&
+          foreground &&
+          !cancel.isCancelled) {
+        if (initialFocus != focus) {
+          initialFocus = focus;
+          cursor = focus;
+        }
+        if (!received.containsKey(cursor)) {
+          await fetch(cursor, cancel);
+          if (!cancel.isCancelled) notifyListeners();
+        }
+        cursor = (cursor + 1) % chapter.segments.length;
       }
     } catch (e) {
       error = e;
@@ -96,10 +99,20 @@ class ComicSession extends ChangeNotifier {
     }
   }
 
-  void retry(int index) {
-    received.remove(index);
+  Future<void> retry(int index) async {
+    final old = received.remove(index);
+    try {
+      if (old != null && await old.exists()) await old.delete();
+    } on FileSystemException catch (e) {
+      error = e;
+      if (!cancel.isCancelled) notifyListeners();
+      return;
+    }
     focus = index;
-    unawaited(fill());
+    if (!cancel.isCancelled) {
+      notifyListeners();
+      await fill();
+    }
   }
 
   @override

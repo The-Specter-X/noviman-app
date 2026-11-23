@@ -7,6 +7,34 @@ import 'api.dart';
 import 'catalog.dart';
 import 'local_store.dart';
 
+// Paragraphs start after LF. Columns use Dart/Flutter UTF-16 code units.
+class ParagraphIndex {
+  ParagraphIndex(String body)
+    : length = body.length,
+      starts = [0, ...RegExp('\n').allMatches(body).map((m) => m.end)];
+  final int length;
+  final List<int> starts;
+  (int, int) locate(int offset) {
+    final at = offset.clamp(0, length);
+    var lo = 0, hi = starts.length;
+    while (lo + 1 < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (starts[mid] <= at) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo, at - starts[lo]);
+  }
+
+  int restore(int paragraph, int column) {
+    final p = paragraph.clamp(0, starts.length - 1),
+        end = p + 1 < starts.length ? starts[p + 1] - 1 : length;
+    return (starts[p] + column).clamp(starts[p], end);
+  }
+}
+
 class ChapterReader extends StatefulWidget {
   const ChapterReader({
     super.key,
@@ -40,9 +68,11 @@ class _ChapterReaderState extends State<ChapterReader>
       viewport = GlobalKey();
   late double font, spacing;
   late int offset, furthest;
+  late final index = ParagraphIndex(widget.chapter.body);
   late bool complete;
   bool controls = true, restoring = true, storageError = false;
   Timer? checkpoint;
+  (int, int, bool)? lastWrite;
   Size? previousSize;
   double? previousScale;
   RenderParagraph? get paragraph {
@@ -61,7 +91,9 @@ class _ChapterReaderState extends State<ChapterReader>
     offset = mark == null
         ? 0
         : mark.revision == widget.chapter.revision
-        ? mark.offset
+        ? (mark.paragraph != null && mark.column != null
+              ? index.restore(mark.paragraph!, mark.column!)
+              : mark.offset)
         : (mark.fraction * widget.chapter.body.length).round();
     scroll.addListener(moved);
     WidgetsBinding.instance.addObserver(this);
@@ -113,7 +145,11 @@ class _ChapterReaderState extends State<ChapterReader>
   }
 
   Future<void> save() async {
+    final state = (offset, furthest, complete);
+    if (state == lastWrite) return;
+    lastWrite = state;
     try {
+      final location = index.locate(offset);
       await widget.store.save(
         widget.owner,
         widget.chapter.variant.id,
@@ -122,12 +158,15 @@ class _ChapterReaderState extends State<ChapterReader>
           offset,
           furthest,
           complete,
+          paragraph: location.$1,
+          column: location.$2,
           fraction: widget.chapter.body.isEmpty
               ? 0
               : offset / widget.chapter.body.length,
         ),
       );
     } catch (_) {
+      if (lastWrite == state) lastWrite = null;
       if (mounted && !storageError) setState(() => storageError = true);
     }
   }

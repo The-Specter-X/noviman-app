@@ -56,7 +56,7 @@ final class LibraryController
         if ($r->isMethod('get')) {
             return $this->snapshot(ReadingProgress::where($key)->first(), $t);
         }
-        $v = $r->validate(['base' => 'required|integer|min:0', 'revision' => 'required|integer|min:1', 'offset' => 'required|integer|min:0|max:2147483647', 'fraction' => 'required|numeric|between:0,1', 'furthest' => 'required|integer|between:0,100', 'complete' => 'present|boolean']);
+        $v = $r->validate(['base' => 'required|integer|min:0', 'paragraph' => 'nullable|required_with:column|integer|min:0|max:2147483647', 'column' => 'nullable|required_with:paragraph|integer|min:0|max:2147483647', 'revision' => 'required|integer|min:1', 'offset' => 'required|integer|min:0|max:2147483647', 'fraction' => 'required|numeric|between:0,1', 'furthest' => 'required|integer|between:0,100', 'complete' => 'present|boolean']);
 
         return DB::transaction(function () use ($key, $v, $t) {
             DB::table('users')->where('id', $key['user_id'])->lockForUpdate()->first();
@@ -69,7 +69,7 @@ final class LibraryController
             }
             $conflict = (int) $row->mobile_version !== (int) $v['base'];
             if (! $conflict) {
-                $row->mobile_anchor = json_encode(array_intersect_key($v, array_flip(['revision', 'offset', 'fraction'])), JSON_THROW_ON_ERROR);
+                $row->mobile_anchor = json_encode(array_intersect_key($v, array_flip(['revision', 'paragraph', 'column', 'offset', 'fraction'])), JSON_THROW_ON_ERROR);
                 $row->mobile_version++;
                 $row->opened_at = now();
             }
@@ -84,7 +84,7 @@ final class LibraryController
         $anchor = $row?->mobile_anchor ? json_decode($row->mobile_anchor, true) : null;
 
         return ['base' => (int) $row?->mobile_version, 'revision' => $anchor['revision'] ?? 0,
-            'offset' => $anchor['offset'] ?? 0, 'fraction' => $anchor['fraction'] ?? ((int) $row?->percent / 100),
+            'paragraph' => $anchor['paragraph'] ?? null, 'column' => $anchor['column'] ?? null, 'offset' => $anchor['offset'] ?? 0, 'fraction' => $anchor['fraction'] ?? ((int) $row?->percent / 100),
             'furthest' => (int) $row?->percent, 'complete' => (bool) $row?->completed_at];
     }
 }

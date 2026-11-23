@@ -2,9 +2,58 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/local_store.dart';
+import 'package:noviman/reader.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  test('schema three keeps populated pending edits and settings through the paragraph migration', () async {
+    sqfliteFfiInit();
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/v3.db';
+    final old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 3,
+        onCreate: (db, _) async {
+          await db.execute(
+            'CREATE TABLE marks(owner TEXT,translation INTEGER,revision INTEGER,offset INTEGER,furthest INTEGER,complete INTEGER,fraction REAL,PRIMARY KEY(owner,translation))',
+          );
+          await db.execute(
+            'CREATE TABLE preferences(owner TEXT PRIMARY KEY,font REAL,spacing REAL)',
+          );
+          await LocalStore.createSync(db);
+          await db.rawInsert(
+            "INSERT INTO marks VALUES('acct',4,2,12,80,0,0.45,7,3,1)",
+          );
+          await db.rawInsert("INSERT INTO bookmarks VALUES('acct',2,1,11,6,1)");
+          await db.rawInsert("INSERT INTO preferences VALUES('acct',24,1.9)");
+        },
+      ),
+    );
+    await old.close();
+    final store = LocalStore(factory: databaseFactoryFfi, path: path);
+    expect((await store.read('acct', 4))?.offset, 12);
+    expect((await store.bookmark('acct', 2))?['dirty'], 1);
+    expect((await store.preferences('acct')).font, 24);
+    await store.close();
+    final db = await databaseFactoryFfi.openDatabase(path);
+    final row = (await db.query('marks')).single;
+    expect(
+      [row['base'], row['seq'], row['dirty'], row['paragraph']],
+      [7, 3, 1, null],
+    );
+    await db.close();
+  });
+  test('Persian half spaces, blank paragraphs and supplementary Unicode round trip', () {
+    const novel = 'فصل ۱۲ 🌓\n\nماه‌نویس A9!';
+    final index = ParagraphIndex(novel);
+    for (var i = 0; i <= novel.length; i++) {
+      final (p, c) = index.locate(i);
+      expect(index.restore(p, c), i);
+    }
+    expect(index.locate(novel.indexOf('ماه')), (2, 0));
+  });
   test('old reading positions survive upgrade and preserve high-water and completion', () async {
     sqfliteFfiInit();
     final dir = await Directory.systemTemp.createTemp('noviman-migration');

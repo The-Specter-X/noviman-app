@@ -11,8 +11,11 @@ class Mark {
     this.furthest,
     this.complete, {
     this.fraction = 0,
+    this.paragraph,
+    this.column,
   });
   final int revision, offset, furthest;
+  final int? paragraph, column;
   final bool complete;
   final double fraction;
 }
@@ -27,7 +30,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 3,
+      version: 4,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -36,6 +39,7 @@ class LocalStore {
           'CREATE TABLE preferences (owner TEXT PRIMARY KEY, font REAL NOT NULL, spacing REAL NOT NULL)',
         );
         await createSync(db);
+        await addParagraphs(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -45,10 +49,16 @@ class LocalStore {
           await db.execute('UPDATE marks SET fraction = furthest / 100.0');
         }
         if (oldVersion < 3) await createSync(db);
+        if (oldVersion < 4) await addParagraphs(db);
       },
     ),
   );
   final changes = StreamController<String>.broadcast();
+  static Future<void> addParagraphs(Database db) async {
+    await db.execute('ALTER TABLE marks ADD COLUMN paragraph INTEGER');
+    await db.execute('ALTER TABLE marks ADD COLUMN text_column INTEGER');
+  }
+
   static Future<void> createSync(Database db) async {
     await db.execute(
       'ALTER TABLE marks ADD COLUMN base INTEGER NOT NULL DEFAULT 0',
@@ -86,6 +96,8 @@ class LocalStore {
       r['furthest'] as int,
       r['complete'] == 1,
       fraction: r['fraction'] as double,
+      paragraph: r['paragraph'] as int?,
+      column: r['text_column'] as int?,
     );
   }
 
@@ -98,16 +110,18 @@ class LocalStore {
         mark.furthest,
         mark.complete ? 1 : 0,
         mark.fraction,
+        mark.paragraph,
+        mark.column,
         owner,
         translation,
       ];
       final count = await txn.rawUpdate(
-        'UPDATE marks SET revision=?, offset=?, furthest=max(furthest,?), complete=max(complete,?), fraction=? WHERE owner=? AND translation=?',
+        'UPDATE marks SET revision=?, offset=?, furthest=max(furthest,?), complete=max(complete,?), fraction=?,paragraph=?,text_column=? WHERE owner=? AND translation=?',
         values,
       );
       if (count == 0) {
         await txn.rawInsert(
-          'INSERT INTO marks(revision,offset,furthest,complete,fraction,owner,translation) VALUES(?,?,?,?,?,?,?)',
+          'INSERT INTO marks(revision,offset,furthest,complete,fraction,paragraph,text_column,owner,translation) VALUES(?,?,?,?,?,?,?,?,?)',
           values,
         );
       }
@@ -216,6 +230,8 @@ class LocalStore {
       if (!await enabled(owner)) return;
       final result = await api.position(m['translation'] as int, {
         'base': m['base'],
+        'paragraph': m['paragraph'],
+        'column': m['text_column'],
         'offset': m['offset'],
         'revision': m['revision'],
         'fraction': m['fraction'],
@@ -269,6 +285,8 @@ class LocalStore {
         'revision': retainLegacy ? old['revision'] : r['revision'],
         'offset': retainLegacy ? old['offset'] : r['offset'],
         'fraction': retainLegacy ? old['fraction'] : r['fraction'],
+        'paragraph': retainLegacy ? old['paragraph'] : r['paragraph'],
+        'text_column': retainLegacy ? old['text_column'] : r['column'],
         'furthest': ((old?['furthest'] as int?) ?? 0).clamp(
           r['furthest'] as int,
           100,

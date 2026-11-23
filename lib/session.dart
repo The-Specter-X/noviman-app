@@ -20,7 +20,7 @@ class Session extends ChangeNotifier {
   Api api;
   int? id;
   ({int novel, DateTime expires})? guestBookmark;
-  String? name;
+  String? name, lastOrder;
   String get owner => '${origin.origin}/${id ?? 'guest'}';
 
   Future<void> restore() async {
@@ -53,6 +53,8 @@ class Session extends ChangeNotifier {
     api = Api(origin);
     id = null;
     name = null;
+    lastOrder = null;
+    guestBookmark = null;
     notifyListeners();
     try {
       await old.logout();

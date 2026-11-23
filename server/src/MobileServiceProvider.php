@@ -16,7 +16,7 @@ final class MobileServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'noviman-mobile');
         if ($this->app->runningInConsole()) {
-            $this->commands([DemoComic::class, ReconcilePayment::class]);
+            $this->commands([DemoComic::class, ImportComic::class, ReconcilePayment::class]);
         }
         $this->loadRoutesFrom(__DIR__.'/../routes.php');
     }

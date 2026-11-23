@@ -29,18 +29,26 @@ final class CatalogController
 
     public static function page($page): array
     {
-        return ['data' => $page->getCollection()->map(fn ($n) => [
-            'id' => $n->id, 'title' => $n->title, 'author' => $n->author, 'synopsis' => $n->synopsis,
-            'cover' => $n->cover, 'chapters' => (int) $n->available_chapters,
-            'genres' => $n->genres->pluck('name'),
-        ]), 'more' => $page->hasMorePages()];
+        return ['data' => $page->getCollection()->map(fn ($n) => self::summary($n)), 'more' => $page->hasMorePages()];
+    }
+
+    private static function summary(Novel $n): array
+    {
+        return ['id' => $n->id, 'title' => $n->title, 'author' => $n->author, 'synopsis' => $n->synopsis, 'cover' => $n->cover, 'chapters' => (int) $n->available_chapters, 'genres' => $n->genres->pluck('name')];
     }
 
     public function chapters(Request $request, int $id)
     {
         $request->validate(['page' => 'integer|min:1']);
         $novel = Novel::published()->findOrFail($id);
-        $page = $novel->chapters()->when($request->filled('number'), fn ($q) => $q->where('number', $request->integer('number')))->when($request->filled('translation'), fn ($q) => $q->whereHas('translations', fn ($q) => $q->published()->whereKey($request->integer('translation'))))->whereHas('translations', fn ($q) => $q->published())
+        $adjacent = null;
+        if ($request->hasAny(['after', 'before'])) {
+            $forward = $request->has('after');
+            $adjacent = $novel->chapters()->whereHas('translations', fn ($q) => $q->published())
+                ->where('number', $forward ? '>' : '<', $request->integer($forward ? 'after' : 'before'))
+                ->orderBy('number', $forward ? 'asc' : 'desc')->value('id') ?? 0;
+        }
+        $page = $novel->chapters()->when($adjacent !== null, fn ($q) => $q->whereKey($adjacent))->when($request->filled('number'), fn ($q) => $q->where('number', $request->integer('number')))->when($request->filled('translation'), fn ($q) => $q->whereHas('translations', fn ($q) => $q->published()->whereKey($request->integer('translation'))))->whereHas('translations', fn ($q) => $q->published())
             ->with(['translations' => fn ($q) => $q->published()
                 ->select('id', 'chapter_id', 'group_id', 'title', 'coin_price')
                 ->with('group:id,name')->orderBy('group_id')])
@@ -56,6 +64,18 @@ final class CatalogController
             'group_id' => $t->group_id, 'title' => $t->title, 'price' => $t->coin_price,
             'owned' => $owned->has($t->id),
         ])->values(), 'more' => $page->hasMorePages()];
+    }
+
+    public function releases(Request $request)
+    {
+        $q = Translation::published()->whereHas('chapter.novel', fn ($q) => $q->published());
+        if ($request->routeIs('mobile.owned')) {
+            abort_unless($request->user(), 401);
+            $q->whereHas('entitlements', fn ($q) => $q->where('user_id', $request->user()->id));
+        }
+        $p = $q->with(['chapter.novel' => fn ($q) => $q->catalog(), 'group:id,name'])->orderByDesc('published_at')->orderByDesc('id')->simplePaginate(24, ['id', 'chapter_id', 'group_id', 'coin_price', 'title', 'published_at']);
+
+        return CommunityApi::page($p, fn ($t) => ['translation' => $t->id, 'number' => $t->chapter->number, 'group' => $t->group->name, 'title' => $t->title, 'price' => $t->coin_price, 'novel' => self::summary($t->chapter->novel)]);
     }
 
     public function content(Request $request, int $id)

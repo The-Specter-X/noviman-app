@@ -18,10 +18,14 @@ use Illuminate\Http\Request;
 use Noviman\Mobile\CheckoutController;
 use Noviman\Mobile\CommunityApi;
 use Noviman\Mobile\LibraryController;
+use Noviman\Mobile\ProfileController;
 use Noviman\Mobile\RequireAccount;
 use Noviman\Mobile\RequireVerified;
 
 Route::prefix('api/v1')->middleware(['api', DeviceSession::class, 'throttle:120,1,mobile-api'])->group(function () {
+    Route::post('register', [ProfileController::class, 'register'])->middleware('throttle:5,1,mobile-register');
+    Route::post('recovery', [ProfileController::class, 'recover'])->middleware('throttle:3,1,mobile-recovery');
+    Route::get('releases', [CatalogController::class, 'releases']);
     Route::get('filters', [CommunityApi::class, 'filters']);
     Route::get('groups', [CommunityApi::class, 'groups']);
     Route::get('groups/{id}', [CommunityApi::class, 'group'])->whereNumber('id');
@@ -30,9 +34,12 @@ Route::prefix('api/v1')->middleware(['api', DeviceSession::class, 'throttle:120,
     Route::get('comments/{id}/replies', [CommunityApi::class, 'replies'])->whereNumber('id');
     Route::get('translations/{id}/segments/{revision}/{segment}', [CatalogController::class, 'segment'])->whereNumber(['id', 'revision', 'segment']);
     Route::middleware(RequireAccount::class)->group(function () {
+        Route::post('account/verification', [ProfileController::class, 'verification'])->middleware('throttle:3,1,mobile-verify');
+        Route::put('account', [ProfileController::class, 'update'])->middleware('throttle:8,1,mobile-profile');
         Route::get('library', [LibraryController::class, 'library']);
         Route::match(['get', 'put'], 'novels/{id}/bookmark', [LibraryController::class, 'bookmark'])->whereNumber('id');
         Route::match(['get', 'put'], 'translations/{id}/position', [LibraryController::class, 'position'])->whereNumber('id');
+        Route::get('owned', [CatalogController::class, 'releases'])->name('mobile.owned');
         Route::get('wallet', [CheckoutController::class, 'wallet']);
         Route::get('orders/{id}', [CheckoutController::class, 'status'])->whereUuid('id');
         Route::post('orders', [CheckoutController::class, 'create'])->middleware('throttle:15,1,mobile-orders');
@@ -52,5 +59,5 @@ Route::prefix('mobile/checkout')->middleware(['web', 'throttle:60,1,mobile-hoste
     Route::get('{id}', [CheckoutController::class, 'open'])->whereUuid('id')->middleware('signed:relative')->name('mobile.checkout.open');
     Route::post('{id}/confirm', [CheckoutController::class, 'confirm'])->whereUuid('id')->name('mobile.checkout.confirm');
     Route::post('{id}/simulate', [CheckoutController::class, 'simulate'])->whereUuid('id')->name('mobile.checkout.simulate');
-    Route::get('{id}/return',[CheckoutController::class, 'returned'])->whereUuid('id')->name('mobile.checkout.return');
+    Route::get('{id}/return', [CheckoutController::class, 'returned'])->whereUuid('id')->name('mobile.checkout.return');
 });

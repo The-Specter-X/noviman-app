@@ -1,10 +1,8 @@
 # نویمَن · Noviman for Android
 
-A Persian, right-to-left Flutter reader for the [Noviman Laravel website](https://github.com/The-Specter-X/noviman). This first preview connects to a running website with the included mobile API installed.
+A Persian, right-to-left Flutter reader for the [Noviman Laravel website](https://github.com/The-Specter-X/noviman). Browse releases, compare translation groups, read novels and segmented comics, bookmark titles, participate in discussions, and manage a reader account. The mobile API package lives in this repository and uses the website’s catalog, accounts, wallet and entitlements.
 
-Browse and search the live catalog, inspect a novel, choose a translation group, and read free chapters as a guest. Signing in with a website account also opens that account’s purchased translations and displays its coin balance. While reading, tap the text to hide the controls. Text size, line spacing, the last reading position, furthest progress and explicit completion are saved on the device.
-
-The app fetches a chapter in full after the server authorizes it. Losing connectivity leaves the open chapter readable. A failed switch preserves it. Leaving the reader or losing the app process discards its text. The SQLite database contains preferences and positions scoped to the server and reader. Credentials use Android secure storage. There are no financial writes or payment SDKs in this preview.
+Each chapter opens online. An interrupted novel remains readable in full. An interrupted comic keeps the segments that have already arrived. Exiting, switching chapters or changing accounts releases the session. The wallet opens the system browser for an explicit purchase. Commerce defaults to disabled.
 
 ## Run the local website and mobile API
 
@@ -17,6 +15,7 @@ composer config repositories.noviman-mobile path ../noviman-app/server
 composer require 'noviman/mobile-api:@dev'
 php artisan vendor:publish --tag=sanctum-migrations
 php scripts/setup.php --sqlite --demo
+php artisan noviman:demo-comic  # optional, disposable local/test database
 php artisan route:list --path=api/v1
 php artisan serve --host=127.0.0.1 --port=8000
 ```
@@ -81,7 +80,9 @@ flutter test tool/live_reader_test.dart --dart-define=NOVIMAN_TEST_ORIGIN=http:/
 
 Both list endpoints return `data` and `more` and accept a positive page number. An invalid supplied token yields 401, including on guest-capable API routes. Tokens are attached only to the configured API and redirects are disabled. The app passes no token to public covers. A password change invalidates existing mobile credentials. Server-side token deletion takes effect on the next request.
 
-The reader saves a UTF-16 text offset for the current translation revision. A changed revision falls back to a relative position. Positions and reader settings are local in this milestone. Versioned SQLite migrations preserve them across package updates. The Laravel integration uses the host's account, catalog, publication, wallet and entitlement tables.
+The current resume point, furthest point and explicit completion are independent. Text anchors use a zero-based paragraph and a UTF-16 column, plus an absolute UTF-16 offset. Each LF starts a paragraph, including an empty one. Revised chapters restore by approximate fraction. Comics use the stable segment ID within the revision. Comic pages fit the viewport, so each saved page starts at its top. SQLite schema 4 migrates versions 1–3 in place. Login tokens use Android secure storage. The database stores reader metadata and a nonfinancial outbox. Progress sync can be turned off per server/account.
+
+See the [mobile API and operations guide](server/API.md) for the rest of the API, media preparation, external checkout and test commands.
 
 ## Signed updates
 
@@ -89,6 +90,10 @@ Use a single protected release signing key, the same `ir.noviman.reader` applica
 
 Install updates over the previous signed build. Uninstalling clears the device database. Debug builds from different machines may use different debug keys. For update testing use the same keystore and build type for both versions. Routine updates use Android's installer.
 
-## Remaining milestones
+## Rollout and verification
 
-Cross-device bookmark and position sync, full catalog filters and community screens, external-browser checkout through Zarinpal, segmented comic delivery and device qualification are subsequent milestones. Paid chapters in the seeded demo use the website's existing ownership records.
+Deploy and migrate the Laravel adapter first, then distribute the signed APK over the official HTTPS site. The old reader continues to use the original novel endpoints. For a bad mobile release, publish a corrected build with a higher version code and the same release key, retaining all migrations. An uninstall or differently signed replacement cannot preserve the installation. Keep upgrades optional unless a security or protocol change requires one.
+
+The Android preview workflow builds the USB APK and uploads the **noviman-usb-preview** artifact. A separate job builds the previous release and the current source with the same test key, installs the former, marks a chapter complete, installs the update with `adb install -r`, and inspects the migrated database. It also checks a clean install at enlarged text size on API 24 and API 35. Open the run for the specific commit to see its results. APKs downloaded from different CI runs can have different debug certificates. For repeatable personal USB upgrades, build both versions on the same workstation and preserve its debug keystore.
+
+The PHP workflow can check out the private website when the repository has a read-only `NOVIMAN_HOST_READ_TOKEN`. Without it, run both adapter suites in a local website checkout. A simulator pass exercises the hosted flow and ledger. Provider sandbox certification requires a publicly reachable test callback. Real-device battery, memory under sustained reading, and TalkBack usability require a handset.

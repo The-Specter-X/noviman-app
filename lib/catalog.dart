@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'api.dart';
 import 'media.dart';
 import 'features.dart';
+import 'account_form.dart';
 import 'filters.dart';
 
 import 'dart:typed_data';
@@ -104,6 +105,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
 
   Future<void> load({bool reset = false}) async {
     if (!reset && busy) return;
+    final session = ref.read(sessionProvider);
+    if (reset && session.id != null) {
+      ref.read(storeProvider).changes.add(session.owner);
+    }
     final request = ++generation;
     if (reset) {
       page = 0;
@@ -155,6 +160,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 title: Text('نویمَن', style: theme.textTheme.headlineSmall),
               ),
               for (final entry in [
+                ('انتشارهای تازه', 'releases', Icons.new_releases_outlined),
                 ('رتبه‌بندی', 'rankings', Icons.leaderboard_outlined),
                 ('گروه‌های ترجمه', 'groups', Icons.groups_outlined),
                 if (ref.read(sessionProvider).id != null) ...[
@@ -442,26 +448,60 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 ),
               ),
             ],
-            for (final link
+            for (final option
                 in s.id == null
                     ? [
-                        ('ثبت نام', '/register'),
-                        ('بازیابی رمز', '/forgot-password'),
+                        ('ثبت نام', AccountAction.register),
+                        ('بازیابی رمز', AccountAction.recovery),
                       ]
                     : [
-                        ('مدیریت حساب', '/account'),
-                        ('تأیید ایمیل', '/verify-email'),
+                        ('تغییر رمز عبور', AccountAction.password),
+                        ('تغییر تلفن همراه', AccountAction.phone),
                       ])
               TextButton(
                 onPressed: () async {
+                  final ok = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(builder: (_) => AccountForm(option.$2)),
+                  );
+                  if (ok == true && context.mounted) {
+                    message(context, switch (option.$2) {
+                      AccountAction.register =>
+                        'حساب ساخته شد. ایمیل تأیید را بررسی و وارد حساب شوید.',
+                      AccountAction.recovery => 'اگر حسابی وجود داشته باشد، پیوند بازیابی ارسال می‌شود.',
+                      _ => 'تغییر ذخیره شد.',
+                    });
+                  }
+                },
+                child: Text(option.$1),
+              ),
+            if (s.id != null) ...[
+              TextButton(
+                onPressed: () async {
                   try {
-                    await firstParty(s.origin, link.$2);
+                    await firstParty(s.origin, '/account');
                   } catch (e) {
                     if (context.mounted) message(context, problem(e));
                   }
                 },
-                child: Text(link.$1),
+                child: const Text('تغییر و تأیید نشانی ایمیل'),
               ),
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await s.api.client.post<void>('account/verification');
+                    if (context.mounted) {
+                      message(
+                        context,
+                        'اگر ایمیل تأیید نشده باشد، پیوند ارسال می‌شود.',
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) message(context, problem(e));
+                  }
+                },
+                child: const Text('ارسال پیوند تأیید'),
+              ),
+            ],
             TextButton(
               onPressed: () async {
                 try {

@@ -180,4 +180,39 @@ class MilestonesTest extends TestCase
         Http::assertSent(fn ($r) => $r['amount'] === 135000 && ($r['currency'] ?? null) === 'IRR' && $r['merchant_id'] === $merchant);
         Http::assertSent(fn ($r) => $r['amount'] === 135000 && ($r['authority'] ?? null) === $authority);
     }
+
+    public function test_profile_and_owned_purchases_are_account_scoped(): void
+    {
+        $this->postJson('/api/v1/register', ['username' => 'new_reader', 'email' => 'new@example.test', 'password' => 'demo-secret-456', 'password_confirmation' => 'demo-secret-456'])->assertCreated();
+        $this->postJson('/api/v1/recovery', ['email' => 'missing@example.test'])->assertNoContent();
+        $this->login();
+        $this->putJson('/api/v1/account', ['action' => 'phone', 'current_password' => 'wrong', 'phone' => null])->assertForbidden();
+        $this->putJson('/api/v1/account', ['action' => 'phone', 'current_password' => 'Noviman-demo-2026!', 'phone' => '+989111111111'])->assertNoContent();
+        $this->getJson('/api/v1/account')->assertJsonPath('phone', '+989111111111');
+        $this->getJson('/api/v1/owned')->assertOk()->assertJsonFragment(['group' => 'ماه‌نویس']);
+        $this->getJson('/api/v1/releases')->assertOk()->assertJsonStructure(['data' => [['translation', 'group', 'novel' => ['id', 'title']]]]);
+    }
+
+    public function test_import_cuts_a_tall_page_and_keeps_ownership_on_revision_change(): void
+    {
+        $this->login();
+        $t = Translation::published()->where('coin_price', '>', 0)->whereHas('entitlements', fn ($q) => $q->where('user_id', $this->user->id))->firstOrFail();
+        $dir = sys_get_temp_dir().'/comic-'.Str::uuid();
+        mkdir($dir);
+        try {
+            $im = imagecreatetruecolor(180, 4100);
+            imagepng($im, $dir.'/01.png');
+            $rev = $t->version + 1;
+            $this->artisan('noviman:import-comic', ['translation' => $t->id, 'directory' => $dir])->assertSuccessful();
+            $response = $this->getJson("/api/v1/translations/$t->id/content?format=segments")->assertOk()->assertJsonPath('revision', $rev)->json();
+            $this->assertCount(3, $response['segments']);
+            $this->assertSame(4100, array_sum(array_column($response['segments'], 'height')));
+            foreach ($response['segments'] as $panel) {
+                $this->assertLessThanOrEqual(1600, $panel['height']);
+            }
+        } finally {
+            unlink($dir.'/01.png');
+            rmdir($dir);
+        }
+    }
 }

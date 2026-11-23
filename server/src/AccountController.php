@@ -24,7 +24,7 @@ final class AccountController
         abort_unless($user, 401);
 
         return ['id' => $user->id, 'username' => $user->username,
-            'balance' => (int) $user->walletEntries()->sum('coins')];
+            'email' => $user->email, 'phone' => $user->phone, 'verified' => $user->hasVerifiedEmail(), 'balance' => (int) $user->walletEntries()->sum('coins')];
     }
 
     public function logout(Request $request)

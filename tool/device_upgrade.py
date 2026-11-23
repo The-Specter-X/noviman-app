@@ -1,5 +1,6 @@
 """Exercise a signed-in-place upgrade and a fresh install with a local public catalog fixture."""
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -92,12 +93,17 @@ if __name__ == "__main__":
     adb("install", "-r", sys.argv[2])
     launch()
     click("خوانده شده")
-    assert_saved(3)
+    assert_saved(4)
     adb("uninstall", PACKAGE)
     adb("install", sys.argv[2])
     adb("shell", "settings", "put", "system", "font_scale", "1.3")
     launch()
     click("این فصل را خواندم")
     time.sleep(1)
-    assert_saved(3)
+    output=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "reader-qualification"
+    output.mkdir(exist_ok=True)
+    (output / "reader.png").write_bytes(adb("exec-out","screencap","-p"))
+    (output / "meminfo.txt").write_bytes(adb("shell","dumpsys","meminfo",PACKAGE))
+    (output / "gfxinfo.txt").write_bytes(adb("shell","dumpsys","gfxinfo",PACKAGE))
+    assert_saved(4)
     server.shutdown()

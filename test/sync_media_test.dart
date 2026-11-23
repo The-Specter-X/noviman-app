@@ -1,0 +1,148 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:noviman/api.dart';
+import 'package:noviman/local_store.dart';
+import 'package:noviman/media.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class PositionApi extends Api {
+  PositionApi() : super(Uri.parse('https://test.invalid'));
+  final sent = <Json>[];
+  final started = Completer<void>(), release = Completer<void>();
+  @override
+  Future<Json> position(int id, Json? mark) async {
+    if (mark != null) {
+      sent.add(Map.of(mark));
+      if (!started.isCompleted) {
+        started.complete();
+        await release.future;
+      }
+    }
+    return {
+      'base': sent.length,
+      'revision': 1,
+      'offset': mark?['offset'] ?? 1,
+      'furthest': 80,
+      'fraction': .45,
+      'complete': false,
+    };
+  }
+}
+
+void main() {
+  test('pending changes survive reopening, preserve a newer edit during upload, and respect sync opt-out', () async {
+    sqfliteFfiInit();
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/marks.db', api = PositionApi();
+    addTearDown(api.close);
+    const alice = 'https://test.invalid/1', bob = 'https://test.invalid/2';
+    var store = LocalStore(factory: databaseFactoryFfi, path: path);
+    await store.save(alice, 42, const Mark(1, 57, 80, false, fraction: .8));
+    await store.close();
+    store = LocalStore(factory: databaseFactoryFfi, path: path);
+    addTearDown(store.close);
+    await store.flush(bob, api);
+    expect(api.sent, isEmpty);
+    final first = store.flush(alice, api);
+    await api.started.future;
+    await store.save(alice, 42, const Mark(1, 32, 45, false, fraction: .45));
+    api.release.complete();
+    await first;
+    expect((await store.read(alice, 42))?.offset, 32);
+    await store.flush(alice, api);
+    expect(api.sent.last['base'], 1);
+    expect(api.sent.last['offset'], 32);
+    expect(api.sent.last['furthest'], 80);
+    await store.enable(alice, false);
+    await store.save(alice, 42, const Mark(1, 21, 30, false, fraction: .3));
+    await store.flush(alice, api);
+    await store.pull(alice, 42, api);
+    expect(api.sent, hasLength(2));
+    expect((await store.read(alice, 42))?.offset, 21);
+    final bookApi = Api(api.origin);
+    addTearDown(bookApi.close);
+    bool desired = false;
+    bookApi.client.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (o, h) {
+          desired = o.data['active'] == true;
+          h.resolve(
+            Response(
+              requestOptions: o,
+              statusCode: 200,
+              data: {'active': desired},
+            ),
+          );
+        },
+      ),
+    );
+    await store.setBookmark(alice, 3, true, 7);
+    await store.flush(alice, bookApi);
+    expect(desired, true);
+    expect((await store.bookmark(alice, 3))?['dirty'], 0);
+  });
+  test('the open comic retains received bytes, retries missing panels and cleans its private directory', () async {
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => http.close(force: true));
+    final hits = <int>[];
+    bool available = false;
+    http.listen((r) async {
+      final id = int.parse(r.uri.pathSegments.last);
+      hits.add(id);
+      if (id == 2 && !available) {
+        r.response.statusCode = 503;
+      } else {
+        r.response.add([82, 73, 70, 70, id]);
+      }
+      await r.response.close();
+    });
+    final api = Api(Uri.parse('http://127.0.0.1:${http.port}'));
+    addTearDown(api.close);
+    final chapter = Chapter(
+      Variant.from({
+        'id': 16,
+        'number': 1,
+        'group_id': 1,
+        'group': 'ماه',
+        'title': 'تصویر',
+        'owned': true,
+        'price': 10,
+      }),
+      2,
+      '',
+      segments: [
+        for (var i = 1; i <= 3; i++)
+          Panel.from({'id': i, 'width': 100, 'height': 100}),
+      ],
+    );
+    final session = await ComicSession.open(
+      api,
+      chapter,
+      0,
+      CancelToken(),
+      temporaryRoot: root,
+    );
+    await session.fill();
+    expect(session.error, isNotNull);
+    expect(session.received.keys, [0]);
+    expect(await session.received[0]!.readAsBytes(), [82, 73, 70, 70, 1]);
+    available = true;
+    await session.fill();
+    expect(hits, [1, 2, 2, 3]);
+    expect(session.received, hasLength(3));
+    await session.received[0]!.delete();
+    await session.retry(0);
+    expect(hits.last, 1);
+    session.dispose();
+    for (var i = 0; i < 50 && await session.directory.exists(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(await session.directory.exists(), false);
+  });
+}

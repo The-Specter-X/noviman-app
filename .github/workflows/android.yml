@@ -39,6 +39,8 @@ jobs:
         run: |
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 24 "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$apk" > "$RUNNER_TEMP/permissions"
+          if grep -Eq 'READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_FINE_LOCATION|REQUEST_INSTALL_PACKAGES|POST_NOTIFICATIONS|com.android.vending.BILLING' "$RUNNER_TEMP/permissions"; then cat "$RUNNER_TEMP/permissions"; exit 1; fi
           unzip -p "$apk" assets/flutter_assets/assets/fonts/OFL.txt | grep -F 'SIL OPEN FONT LICENSE'
           for abi in armeabi-v7a arm64-v8a; do
             unzip -Z1 "$apk" "lib/$abi/libflutter.so"
@@ -92,3 +94,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: python3 tool/device_upgrade.py "$RUNNER_TEMP/old.apk" build/app/outputs/flutter-apk/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader-qualification-api-${{ matrix.api }}
+          path: ${{ runner.temp }}/reader-qualification
