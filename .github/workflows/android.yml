@@ -133,6 +133,8 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
+          # The upgrade fixture installs one reader and a small test catalog.
+          disk-size: 2048M
           disable-animations: true
           script: python3 tool/device_upgrade.py "$RUNNER_TEMP/baseline.apk" "$RUNNER_TEMP/app-debug.apk"
       - uses: actions/upload-artifact@v4
