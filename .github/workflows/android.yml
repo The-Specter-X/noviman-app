@@ -124,6 +124,14 @@ jobs:
           for apk in previous/baseline.apk current/app-debug.apk; do
             "$signer" sign --ks "$RUNNER_TEMP/update.p12" --ks-pass pass:local-test --out "$RUNNER_TEMP/$(basename "$apk")" "$apk"
           done
+      - name: Make room for emulator system images and userdata
+        shell: bash
+        run: |
+          # These disposable runners install prebuilt APKs. Both compiler
+          # toolchains belong to the runner image and are unused by the AVD.
+          df -h "$HOME"
+          sudo rm -rf -- "${ANDROID_HOME:?}/ndk" /usr/share/dotnet
+          df -h "$HOME"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -133,8 +141,6 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
-          # The upgrade fixture installs one reader and a small test catalog.
-          disk-size: 2048M
           disable-animations: true
           script: python3 tool/device_upgrade.py "$RUNNER_TEMP/baseline.apk" "$RUNNER_TEMP/app-debug.apk"
       - uses: actions/upload-artifact@v4
