@@ -1,0 +1,56 @@
+name: Flutter reader against Go
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.access.outputs.enabled }}
+    steps:
+      - id: access
+        env:
+          HOST_TOKEN: ${{ secrets.NOVIMAN_HOST_READ_TOKEN }}
+        run: |
+          if [[ -n "$HOST_TOKEN" ]]; then
+            echo enabled=true >> "$GITHUB_OUTPUT"
+          else
+            echo enabled=false >> "$GITHUB_OUTPUT"
+            echo 'The private Go checkout needs NOVIMAN_HOST_READ_TOKEN. The README includes the local integration command.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  integration:
+    needs: access
+    if: needs.access.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: reader
+      - uses: actions/checkout@v4
+        with:
+          repository: The-Specter-X/noviman-go
+          path: backend
+          token: ${{ secrets.NOVIMAN_HOST_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - working-directory: backend
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/noviman" ./cmd/noviman
+          "$RUNNER_TEMP/noviman" seed-demo
+          "$RUNNER_TEMP/noviman" serve > "$RUNNER_TEMP/noviman.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS -o /dev/null http://127.0.0.1:8000/api/v1/novels
+          cd ../reader
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub tool/live_reader_test.dart

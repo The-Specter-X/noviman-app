@@ -1,11 +1,11 @@
-// Run only against the locally seeded Noviman website. It issues a demo device token.
+// Run only against the locally seeded noviman-go server. It issues a demo device token.
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/api.dart';
 
 void main() {
   test(
-    'Dart reads the seeded Laravel catalog and exactly the owned translation',
+    'Dart reads the seeded Go catalog and exactly the owned translation',
     () async {
       const address = String.fromEnvironment(
         'NOVIMAN_TEST_ORIGIN',
@@ -15,6 +15,16 @@ void main() {
       expect(['127.0.0.1', 'localhost'], contains(origin.host));
       final guest = Api(origin);
       addTearDown(guest.close);
+      await expectLater(
+        guest.client.get<Object?>('account'),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.response?.statusCode,
+            'status',
+            401,
+          ),
+        ),
+      );
       final results = await guest.novels('شهر آخرین ستاره‌ها', 1);
       final novel = results.items.single;
       final free = (await guest.chapters(

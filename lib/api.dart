@@ -187,5 +187,5 @@ String problem(Object? error) {
 
 const configuredOrigin = String.fromEnvironment(
   'NOVIMAN_ORIGIN',
-  defaultValue: kDebugMode ? 'http://10.0.2.2:8000' : '',
+  defaultValue: kDebugMode ? 'http://10.0.2.2:8000' : 'https://medisonjan.ir',
 );

@@ -41,7 +41,12 @@ android {
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
-        release { signingConfig = signingConfigs.findByName("production") }
+        release {
+            if (providers.environmentVariable("NOVIMAN_PHONE_PREVIEW").orNull == "true") {
+                applicationIdSuffix = ".preview"
+            }
+            signingConfig = signingConfigs.findByName("production")
+        }
     }
 }
 
