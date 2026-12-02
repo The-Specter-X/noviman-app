@@ -769,13 +769,14 @@ class _CommentImageState extends State<CommentImage> {
   Widget build(BuildContext context) => FutureBuilder<Uint8List>(
     future: bytes,
     builder: (context, snap) {
-      if (snap.hasData)
+      if (snap.hasData) {
         return Image.memory(
           snap.requireData,
           height: 144,
           fit: BoxFit.contain,
           errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
         );
+      }
       if (snap.hasError) return const Icon(Icons.broken_image_outlined);
       return const SizedBox(
         height: 144,

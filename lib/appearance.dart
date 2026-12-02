@@ -84,12 +84,13 @@ class AppearanceTile extends ConsumerWidget {
           await ref.read(storeProvider).setPalette(selected.name);
           if (context.mounted) ref.invalidate(paletteProvider);
         } catch (_) {
-          if (context.mounted)
+          if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text('ذخیرهٔ پوسته انجام نشد. دوباره تلاش کنید.'),
               ),
             );
+          }
         }
       },
     );

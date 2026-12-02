@@ -495,8 +495,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               FutureBuilder(
                 future: account,
                 builder: (context, snap) {
-                  if (snap.data?['verified'] != false)
+                  if (snap.data?['verified'] != false) {
                     return const SizedBox.shrink();
+                  }
                   return ListTile(
                     leading: const Icon(Icons.mark_email_unread_outlined),
                     title: const Text('ارسال دوبارهٔ ایمیل تأیید'),
@@ -506,8 +507,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     onTap: () async {
                       try {
                         await s.api.client.post<void>('account/verification');
-                        if (context.mounted)
+                        if (context.mounted) {
                           message(context, 'درخواست ارسال ایمیل تأیید ثبت شد.');
+                        }
                       } catch (e) {
                         if (context.mounted) message(context, problem(e));
                       }

@@ -43,18 +43,19 @@ class Catalog(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def adb(*args, **kwargs):
-    return subprocess.run(["adb", *args], check=True, capture_output=True, **kwargs).stdout
+def adb(*args, timeout=120):
+    return subprocess.run(["adb", *args], check=True, capture_output=True, timeout=timeout).stdout
 
 
 def click(label):
     deadline = time.monotonic() + 90
+    xml = b""
     while time.monotonic() < deadline:
-        adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
-        xml = adb("exec-out", "cat", "/sdcard/window.xml")
         try:
+            adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=15)
+            xml = adb("exec-out", "cat", "/sdcard/window.xml", timeout=10)
             tree = ElementTree.fromstring(xml)
-        except ElementTree.ParseError:
+        except (ElementTree.ParseError, subprocess.TimeoutExpired):
             time.sleep(.4)
             continue
         for node in tree.iter("node"):
