@@ -500,15 +500,15 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   }
                   return ListTile(
                     leading: const Icon(Icons.mark_email_unread_outlined),
-                    title: const Text('ارسال دوبارهٔ ایمیل تأیید'),
+                    title: const Text('درخواست پیوند تأیید ایمیل'),
                     subtitle: Text(
-                      'پیوند تأیید به ${snap.requireData['email']} فرستاده می‌شود.',
+                      'برای تأیید مالکیت نشانی ${snap.requireData['email']} استفاده می‌شود.',
                     ),
                     onTap: () async {
                       try {
                         await s.api.client.post<void>('account/verification');
                         if (context.mounted) {
-                          message(context, 'درخواست ارسال ایمیل تأیید ثبت شد.');
+                          message(context, 'درخواست پیوند تأیید ثبت شد.');
                         }
                       } catch (e) {
                         if (context.mounted) message(context, problem(e));

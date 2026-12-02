@@ -183,7 +183,13 @@ void main() {
         );
       }
       final min = find.byType(TextField);
-      await tester.ensureVisible(min);
+      final list = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(min, 160, scrollable: list);
       await tester.showKeyboard(min);
       await tester.enterText(min, '12');
       await tester.pumpAndSettle();
