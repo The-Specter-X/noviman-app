@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_RUN: '46932721027'
-  SOURCE_COMMIT: '163fbe9fbb540bb435c8695b4a0d0102bccb7dd8'
+  BUILD_RUN: '46932915557'
+  SOURCE_COMMIT: '5b6720f6d375aba86f63e66850f6b7b2d1fb1834'
   APK: noviman-0.2.4-preview.apk
   TAG: v0.2.4-preview.6
 
