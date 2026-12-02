@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -357,22 +358,45 @@ class CoverCache {
   static Future<void> _writes = Future.value();
   static Future<Directory> _root() async =>
       Directory('${(await getTemporaryDirectory()).path}/public-covers');
-  static Future<Uint8List> read(Uri origin, int id) {
-    final key = '${origin.origin}/$id';
+  static Future<Uint8List> read(
+    Uri origin,
+    int id, {
+    Directory? temporaryRoot,
+  }) {
+    final key = '${temporaryRoot?.path ?? ''}/${origin.origin}/$id';
     return _pending.putIfAbsent(
       key,
-      () => _load(origin, id).whenComplete(() => _pending.remove(key)),
+      () => _load(origin, id, temporaryRoot).whenComplete(() {
+        _pending.remove(key);
+      }),
     );
   }
 
-  static Future<Uint8List> _load(Uri origin, int id) async {
-    final root = await _root(),
+  static bool _isCover(Uint8List bytes) {
+    final prefix = utf8.decode(
+      bytes.sublist(0, min(1024, bytes.length)),
+      allowMalformed: true,
+    );
+    return RegExp(
+      r'^\s*(?:<\?xml[^>]*>\s*)?<svg(?:\s|>)',
+      caseSensitive: false,
+    ).hasMatch(prefix);
+  }
+
+  static Future<Uint8List> _load(
+    Uri origin,
+    int id,
+    Directory? temporaryRoot,
+  ) async {
+    final root = temporaryRoot ?? await _root(),
         dir = Directory('${root.path}/${Uri.encodeComponent(origin.origin)}');
     final f = File('${dir.path}/$id.svg');
     try {
       final bytes = await f.readAsBytes();
-      await f.setLastModified(DateTime.now());
-      return bytes;
+      if (_isCover(bytes)) {
+        await f.setLastModified(DateTime.now());
+        return bytes;
+      }
     } on FileSystemException {
       /* Cold or evicted cover. */
     }
@@ -389,6 +413,7 @@ class CoverCache {
         options: Options(responseType: ResponseType.bytes),
       );
       final bytes = Uint8List.fromList(response.data!);
+      if (!_isCover(bytes)) throw const ApiProblem('تصویر جلد معتبر نیست.');
       if (bytes.length <= budget) {
         _writes = _writes
             .then((_) async {

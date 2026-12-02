@@ -30,7 +30,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 4,
+      version: 5,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -40,6 +40,7 @@ class LocalStore {
         );
         await createSync(db);
         await addParagraphs(db);
+        await createAppearance(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -50,10 +51,26 @@ class LocalStore {
         }
         if (oldVersion < 3) await createSync(db);
         if (oldVersion < 4) await addParagraphs(db);
+        if (oldVersion < 5) await createAppearance(db);
       },
     ),
   );
   final changes = StreamController<String>.broadcast();
+  static Future<void> createAppearance(Database db) => db.execute(
+    'CREATE TABLE appearance (id INTEGER PRIMARY KEY CHECK(id=1), palette TEXT NOT NULL)',
+  );
+
+  Future<String?> palette() async =>
+      (await (await _database).query('appearance')).firstOrNull?['palette']
+          as String?;
+
+  Future<void> setPalette(String name) async {
+    await (await _database).insert('appearance', {
+      'id': 1,
+      'palette': name,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   static Future<void> addParagraphs(Database db) async {
     await db.execute('ALTER TABLE marks ADD COLUMN paragraph INTEGER');
     await db.execute('ALTER TABLE marks ADD COLUMN text_column INTEGER');

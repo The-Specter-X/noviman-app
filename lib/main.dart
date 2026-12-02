@@ -4,11 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'api.dart';
+import 'appearance.dart';
+
 import 'catalog.dart';
 import 'detail.dart';
 import 'media.dart';
 import 'sync.dart';
 import 'session.dart';
+
+export 'appearance.dart' show readerTheme;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,40 +71,14 @@ class _BootstrapState extends State<Bootstrap> {
   );
 }
 
-ThemeData readerTheme() {
-  const surface = Color(0xFF14121B);
-  final colors = ColorScheme.fromSeed(
-    seedColor: const Color(0xFFAD9AE2),
-    brightness: Brightness.dark,
-    surface: surface,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: colors,
-    fontFamily: 'Vazirmatn',
-    scaffoldBackgroundColor: surface,
-    appBarTheme: const AppBarTheme(
-      backgroundColor: surface,
-      centerTitle: false,
-    ),
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide.none,
-      ),
-    ),
-  );
-}
-
-class ReaderApp extends StatefulWidget {
+class ReaderApp extends ConsumerStatefulWidget {
   const ReaderApp({super.key, this.owner = 'guest'});
   final String owner;
   @override
-  State<ReaderApp> createState() => _ReaderAppState();
+  ConsumerState<ReaderApp> createState() => _ReaderAppState();
 }
 
-class _ReaderAppState extends State<ReaderApp> {
+class _ReaderAppState extends ConsumerState<ReaderApp> {
   late final routes = GoRouter(
     restorationScopeId: 'navigation-${widget.owner}',
     routes: [
@@ -130,7 +108,7 @@ class _ReaderAppState extends State<ReaderApp> {
     routerConfig: routes,
     restorationScopeId: 'noviman-${widget.owner}',
     debugShowCheckedModeBanner: false,
-    theme: readerTheme(),
+    theme: readerTheme(ref.watch(paletteProvider).value ?? ReaderPalette.dark),
     locale: const Locale('fa'),
     supportedLocales: const [Locale('fa')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,

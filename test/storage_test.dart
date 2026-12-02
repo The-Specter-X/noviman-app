@@ -36,7 +36,13 @@ void main() {
     expect((await store.read('acct', 4))?.offset, 12);
     expect((await store.bookmark('acct', 2))?['dirty'], 1);
     expect((await store.preferences('acct')).font, 24);
+    expect(await store.palette(), isNull);
+    await store.setPalette('navy');
     await store.close();
+    final reopened = LocalStore(factory: databaseFactoryFfi, path: path);
+    expect(await reopened.palette(), 'navy');
+    expect((await reopened.preferences('acct')).font, 24);
+    await reopened.close();
     final db = await databaseFactoryFfi.openDatabase(path);
     final row = (await db.query('marks')).single;
     expect(

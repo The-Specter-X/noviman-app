@@ -588,7 +588,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                 if (variants.isNotEmpty &&
                                     ref.read(sessionProvider).id != null)
                                   PopupMenuButton<int>(
-                                    tooltip: 'گروه ترجیحی',
+                                    tooltip: 'مترجم',
                                     onSelected: (id) => bookmark(group: id),
                                     itemBuilder: (_) =>
                                         {
@@ -605,7 +605,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                             .toList(),
                                     child: const Padding(
                                       padding: EdgeInsets.all(12),
-                                      child: Text('گروه ترجیحی'),
+                                      child: Text('مترجم'),
                                     ),
                                   ),
                               ],
@@ -628,6 +628,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                       itemBuilder: (context, i) {
                         final v = variants[i];
                         return Column(
+                          key: ValueKey(v.id),
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (i == 0 || variants[i - 1].number != v.number)
@@ -646,22 +647,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                 ),
                               ),
                             variantTile(v, () => open(v)),
-                            Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: TextButton(
-                                onPressed: () => pushScreen(
-                                  context,
-                                  FeaturePage(
-                                    'گفت‌وگوی ترجمه',
-                                    'novels/${n.id}/discussion',
-                                    novel: n.id,
-                                    translation: v.id,
-                                    query: {'translation': v.id},
+                            if (!v.locked)
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: TextButton(
+                                  onPressed: () => pushScreen(
+                                    context,
+                                    FeaturePage(
+                                      'کامنت ها',
+                                      'novels/${n.id}/discussion',
+                                      novel: n.id,
+                                      translation: v.id,
+                                      query: {'translation': v.id},
+                                    ),
                                   ),
+                                  child: const Text('کامنت ها'),
                                 ),
-                                child: const Text('گفت‌وگو'),
                               ),
-                            ),
                           ],
                         );
                       },

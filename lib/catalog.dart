@@ -7,6 +7,7 @@ import 'api.dart';
 import 'media.dart';
 import 'features.dart';
 import 'account_form.dart';
+import 'appearance.dart';
 import 'filters.dart';
 
 import 'dart:typed_data';
@@ -178,6 +179,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     pushScreen(context, FeaturePage(entry.$1, entry.$2));
                   },
                 ),
+              const AppearanceTile(),
               ListTile(
                 leading: const Icon(Icons.person_outline),
                 title: const Text('حساب کاربری'),
@@ -386,6 +388,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
+            const AppearanceTile(),
+            const SizedBox(height: 16),
             if (s.id == null) ...[
               TextField(
                 controller: username,
@@ -438,6 +442,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 future: ref.read(storeProvider).enabled(s.owner),
                 builder: (context, snap) => SwitchListTile(
                   title: const Text('همگام‌سازی موقعیت خواندن'),
+                  subtitle: const Text(
+                    'فصل خوانده‌شده و جای متن را در حساب شما ذخیره می‌کند تا روی دستگاه دیگری ادامه دهید. با خاموش کردن، پیشرفت جدید فقط روی همین دستگاه ذخیره می‌شود.',
+                  ),
                   value: snap.data ?? false,
                   onChanged: !snap.hasData
                       ? null
@@ -485,25 +492,37 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 },
                 child: const Text('تغییر و تأیید نشانی ایمیل'),
               ),
-              TextButton(
-                onPressed: () async {
-                  try {
-                    await s.api.client.post<void>('account/verification');
-                    if (context.mounted) {
-                      message(
-                        context,
-                        'اگر ایمیل تأیید نشده باشد، پیوند ارسال می‌شود.',
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) message(context, problem(e));
-                  }
+              FutureBuilder(
+                future: account,
+                builder: (context, snap) {
+                  if (snap.data?['verified'] != false)
+                    return const SizedBox.shrink();
+                  return ListTile(
+                    leading: const Icon(Icons.mark_email_unread_outlined),
+                    title: const Text('ارسال دوبارهٔ ایمیل تأیید'),
+                    subtitle: Text(
+                      'پیوند تأیید به ${snap.requireData['email']} فرستاده می‌شود.',
+                    ),
+                    onTap: () async {
+                      try {
+                        await s.api.client.post<void>('account/verification');
+                        if (context.mounted)
+                          message(context, 'درخواست ارسال ایمیل تأیید ثبت شد.');
+                      } catch (e) {
+                        if (context.mounted) message(context, problem(e));
+                      }
+                    },
+                  );
                 },
-                child: const Text('ارسال پیوند تأیید'),
               ),
             ],
-            TextButton(
-              onPressed: () async {
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('پاک کردن تصاویر موقت جلدها'),
+              subtitle: const Text(
+                'فقط جلدهای ذخیره‌شده روی این دستگاه پاک می‌شوند. هنگام مرور دوباره دریافت می‌شوند.',
+              ),
+              onTap: () async {
                 try {
                   await CoverCache.clear();
                   if (context.mounted) message(context, 'تصاویر جلد پاک شدند.');
@@ -511,7 +530,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   if (context.mounted) message(context, problem(e));
                 }
               },
-              child: const Text('پاک کردن حافظهٔ جلدها'),
             ),
             if (error != null) Text(error!),
             const SizedBox(height: 20),

@@ -30,12 +30,11 @@ Json variant(int n) => {
 class PreviewApi extends Api {
   PreviewApi() : super(Uri.parse('https://noviman.invalid'));
   bool online = true;
+  List<Json> variants = [variant(1), variant(2)];
   final attempts = <int>[];
   @override
-  Future<BookPage<Variant>> chapters(int novel, int page) async => BookPage({
-    'data': [variant(1), variant(2)],
-    'more': false,
-  }, Variant.from);
+  Future<BookPage<Variant>> chapters(int novel, int page) async =>
+      BookPage({'data': variants, 'more': false}, Variant.from);
   @override
   Future<Chapter> read(Variant variant, CancelToken cancel) async {
     attempts.add(variant.id);
@@ -77,6 +76,50 @@ void main() {
       throwsA(isA<ApiProblem>()),
     );
     expect(apiOrigin('https://example.com', debug: false).scheme, 'https');
+  });
+
+  testWidgets('only free and owned translations offer comments', (
+    tester,
+  ) async {
+    final api = PreviewApi()
+      ..variants = [
+        variant(1),
+        {...variant(2), 'price': 5},
+        {...variant(3), 'price': 5, 'owned': true},
+      ];
+    addTearDown(api.close);
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sessionProvider.overrideWithValue(Session(api.origin)..api = api),
+          storeProvider.overrideWithValue(MemoryStore()),
+        ],
+        child: MaterialApp(
+          theme: readerTheme(),
+          locale: const Locale('fa'),
+          supportedLocales: const [Locale('fa')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: DetailScreen(novel: demoNovel),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final (label, allowed) in [
+      ('ترجمه 1', true),
+      ('ترجمه 2', false),
+      ('ترجمه 3', true),
+    ]) {
+      await tester.scrollUntilVisible(find.text(label), 180);
+      final row = find.byKey(ValueKey(int.parse(label.split(' ').last)));
+      expect(
+        find.descendant(of: row, matching: find.text('کامنت ها')),
+        allowed ? findsOneWidget : findsNothing,
+      );
+    }
   });
 
   testWidgets(

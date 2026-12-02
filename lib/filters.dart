@@ -71,14 +71,18 @@ class _FiltersState extends State<Filters> {
                 'rating': 'امتیاز',
                 'alphabet': 'الفبا',
               }),
+              const SizedBox(height: 20),
               choice('status', 'وضعیت', data['statuses']),
+              const SizedBox(height: 20),
               choice('group', 'گروه', {
                 for (final e in data['groups']) e['id']: e['name'],
               }),
-              const SizedBox(height: 16),
-              const Text('ژانر'),
+              const SizedBox(height: 24),
+              Text('ژانر', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
               Wrap(
-                spacing: 6,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final g in data['genres'])
                     FilterChip(
@@ -100,11 +104,13 @@ class _FiltersState extends State<Filters> {
                     ),
                 ],
               ),
+              const SizedBox(height: 24),
               TextField(
                 controller: min,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'حداقل تعداد فصل'),
               ),
+              const SizedBox(height: 12),
               CheckboxListTile(
                 title: const Text('پنهان کردن نشان‌شده‌ها'),
                 value: values['hide'] == '1',

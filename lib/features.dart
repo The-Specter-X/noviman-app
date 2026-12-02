@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:file_selector/file_selector.dart';
@@ -136,10 +137,12 @@ class FeaturePage extends ConsumerStatefulWidget {
 class _FeaturePageState extends ConsumerState<FeaturePage>
     with WidgetsBindingObserver {
   final rows = <Json>[];
+  final scroll = ScrollController();
   int page = 0, generation = 0;
   late Map<String, dynamic> query = Map.of(widget.query);
   bool busy = false, more = false, mutating = false;
   Object? error;
+  bool retryReset = true;
   Json meta = {};
   final revealed = <int>{};
   Session get session => ref.read(sessionProvider);
@@ -155,6 +158,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
 
   @override
   void dispose() {
+    scroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -174,7 +178,11 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     try {
       final data = await session.api.get(
         widget.path,
-        query: {...query, 'page': requested},
+        query: {
+          ...query,
+          if (widget.ticket != null) 'order': 'newest',
+          'page': requested,
+        },
       );
       if (!mounted || n != generation) return;
       setState(() {
@@ -187,7 +195,19 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
         more = data['more'] == true;
       });
     } catch (e) {
-      if (mounted && n == generation) setState(() => error = e);
+      if (mounted && n == generation) {
+        setState(() {
+          error = e;
+          retryReset = reset;
+          if (thread &&
+              e is DioException &&
+              [401, 403, 404].contains(e.response?.statusCode)) {
+            rows.clear();
+            meta = {};
+            more = false;
+          }
+        });
+      }
     } finally {
       if (mounted && n == generation) setState(() => busy = false);
     }
@@ -243,7 +263,29 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       return;
     }
     if (ticket) {
-      await post(widget.path, {'body': draft.body, 'subject': draft.subject});
+      await act(() async {
+        final creating = widget.ticket == null;
+        final response = await session.api.client.post<Object?>(
+          widget.path,
+          data: {'body': draft.body, if (creating) 'subject': draft.subject},
+          options: creating
+              ? Options(headers: {'Prefer': 'return=representation'})
+              : null,
+        );
+        if (!mounted) return;
+        final saved = response.data;
+        if (creating && saved is Json && saved['id'] is int) {
+          // Keep the confirmed ticket visible even if the following list refresh fails.
+          setState(() {
+            rows.removeWhere((r) => r['id'] == saved['id']);
+            rows.insert(0, saved);
+          });
+          message(context, 'تیکت ثبت شد · ${saved['reference']}');
+        } else {
+          message(context, creating ? 'تیکت ثبت شد.' : 'پاسخ ثبت شد.');
+        }
+        if (scroll.hasClients) scroll.jumpTo(0);
+      });
       return;
     }
     await act(() async {
@@ -298,12 +340,27 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       );
     }
     if (widget.path == 'groups') {
-      return ListTile(
-        title: Text(r['name']),
-        subtitle: Text(r['bio'], maxLines: 2, overflow: TextOverflow.ellipsis),
-        onTap: () => pushScreen(
-          context,
-          FeaturePage(r['name'], 'groups/${r['id']}', group: r['id']),
+      final name = r['name'] as String;
+      return Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 8,
+          ),
+          leading: GroupAvatar(name),
+          title: Text(name),
+          subtitle: Text(
+            r['bio'],
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () => pushScreen(
+            context,
+            FeaturePage(name, 'groups/${r['id']}', group: r['id']),
+          ),
         ),
       );
     }
@@ -332,10 +389,13 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       return ListTile(
         title: Text(r['subject']),
         subtitle: Text("${r['reference']} · ${r['status']}"),
-        onTap: () => pushScreen(
-          context,
-          FeaturePage(r['subject'], 'tickets/${r['id']}', ticket: r['id']),
-        ),
+        onTap: () async {
+          await pushScreen(
+            context,
+            FeaturePage(r['subject'], 'tickets/${r['id']}', ticket: r['id']),
+          );
+          if (mounted) await load(reset: true);
+        },
       );
     }
     if (!thread) {
@@ -358,12 +418,10 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             else ...[
               Text(r['body']),
               if (r['image'] case final String path)
-                Image.network(
-                  session.origin.resolve(path).toString(),
-                  height: 144,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) =>
-                      const Icon(Icons.broken_image_outlined),
+                CommentImage(
+                  key: ValueKey((session.owner, path)),
+                  api: session.api,
+                  path: path,
                 ),
             ],
             Wrap(
@@ -452,21 +510,50 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     }
     if (widget.group != null && meta.isNotEmpty) {
       return [
-        Text(meta['bio']),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton(
-            onPressed: () => act(() async {
-              await session.api.client.put<void>(
-                'groups/${widget.group}/follow',
-                data: {'active': meta['following'] != true},
-              );
-            }),
-            child: Text(
-              meta['following'] == true ? 'لغو دنبال‌کردن' : 'دنبال کردن',
+        Card(
+          margin: const EdgeInsets.only(bottom: 16),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    GroupAvatar(widget.title),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(meta['bio']),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton(
+                    onPressed: () => act(() async {
+                      await session.api.client.put<void>(
+                        'groups/${widget.group}/follow',
+                        data: {'active': meta['following'] != true},
+                      );
+                    }),
+                    child: Text(
+                      meta['following'] == true
+                          ? 'لغو دنبال‌کردن'
+                          : 'دنبال کردن',
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
+        Text('آثار گروه', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
       ];
     }
     if (widget.path == 'rankings') {
@@ -494,6 +581,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       ];
     }
     if (thread) {
+      if (meta.isEmpty) return [];
       return [
         if (widget.parent == null && widget.translation == null)
           Wrap(
@@ -518,6 +606,8 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                   onPressed: () => post('reactions', {
                     'type': meta['type'],
                     'target': meta['target'],
+                    if (widget.translation != null)
+                      'translation_id': widget.translation,
                     'emoji': e.key,
                   }),
                   child: Text(
@@ -563,7 +653,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     if (widget.path.startsWith('tickets')) {
       return [
         OutlinedButton.icon(
-          onPressed: () => compose(ticket: true),
+          onPressed: mutating ? null : () => compose(ticket: true),
           icon: const Icon(Icons.edit),
           label: Text(widget.ticket == null ? 'درخواست جدید' : 'پاسخ'),
         ),
@@ -596,6 +686,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       child: RefreshIndicator(
         onRefresh: () => load(reset: true),
         child: ListView.builder(
+          controller: scroll,
           padding: const EdgeInsets.all(16),
           physics: const AlwaysScrollableScrollPhysics(),
           itemCount: rows.length + 2,
@@ -608,7 +699,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             }
             if (i <= rows.length) return row(rows[i - 1]);
             if (error != null) {
-              return Notice(problem(error), () => load(reset: rows.isEmpty));
+              return Notice(problem(error), () => load(reset: retryReset));
             }
             if (busy || mutating) {
               return const Center(child: CircularProgressIndicator());
@@ -629,6 +720,68 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
         ),
       ),
     ),
+  );
+}
+
+class GroupAvatar extends StatelessWidget {
+  const GroupAvatar(this.name, {super.key});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ExcludeSemantics(
+      child: CircleAvatar(
+        backgroundColor: colors.secondaryContainer,
+        foregroundColor: colors.onSecondaryContainer,
+        child: Text(name.trim().characters.firstOrNull ?? '–'),
+      ),
+    );
+  }
+}
+
+class CommentImage extends StatefulWidget {
+  const CommentImage({super.key, required this.api, required this.path});
+  final Api api;
+  final String path;
+  @override
+  State<CommentImage> createState() => _CommentImageState();
+}
+
+class _CommentImageState extends State<CommentImage> {
+  late final Future<Uint8List> bytes = load();
+
+  Future<Uint8List> load() async {
+    final path = widget.path;
+    if (!RegExp(
+      r'^/(storage|api/v1/media)/comments/[a-zA-Z0-9_-]+\.(webp|png|jpe?g)$',
+    ).hasMatch(path)) {
+      throw const ApiProblem('نشانی تصویر معتبر نیست.');
+    }
+    final response = await widget.api.client.get<List<int>>(
+      widget.api.origin.resolve(path).toString(),
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data!);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: bytes,
+    builder: (context, snap) {
+      if (snap.hasData)
+        return Image.memory(
+          snap.requireData,
+          height: 144,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+        );
+      if (snap.hasError) return const Icon(Icons.broken_image_outlined);
+      return const SizedBox(
+        height: 144,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    },
   );
 }
 

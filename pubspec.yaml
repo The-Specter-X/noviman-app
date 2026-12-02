@@ -1,7 +1,7 @@
 name: noviman
 description: Persian Flutter reader for novels and comics served by the Noviman Go API.
 publish_to: none
-version: 0.2.3+5
+version: 0.2.4+6
 environment:
   sdk: '>=3.14.0 <4.0.0'
 dependencies:

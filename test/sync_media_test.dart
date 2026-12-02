@@ -86,6 +86,39 @@ void main() {
     expect(desired, true);
     expect((await store.bookmark(alice, 3))?['dirty'], 0);
   });
+  test('concurrent cover loads complete, reuse cached bytes and retry a bad download', () async {
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => http.close(force: true));
+    final origin = Uri.parse('http://127.0.0.1:${http.port}');
+    var hits = 0;
+    var bad = true;
+    final svg = utf8.encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>',
+    );
+    http.listen((r) async {
+      hits++;
+      expect(r.uri.path, '/assets/covers/8.svg');
+      r.response.add(bad ? utf8.encode('<html>error</html>') : svg);
+      await r.response.close();
+    });
+    Future<List<int>> read() => CoverCache.read(
+      origin,
+      8,
+      temporaryRoot: root,
+    ).timeout(const Duration(seconds: 4));
+    await expectLater(read(), throwsA(isA<ApiProblem>()));
+    bad = false;
+    final pair = await Future.wait([read(), read()]);
+    expect(pair, [svg, svg]);
+    expect(await read(), svg);
+    expect(hits, 2);
+    final f = root.listSync(recursive: true).whereType<File>().single;
+    await f.writeAsString('<html>old cached error</html>');
+    expect(await read(), svg);
+    expect(hits, 3);
+  });
   test('the open comic retains received bytes, retries missing panels and cleans its private directory', () async {
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));
