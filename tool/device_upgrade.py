@@ -47,7 +47,7 @@ def adb(*args, timeout=120):
     return subprocess.run(["adb", *args], check=True, capture_output=True, timeout=timeout).stdout
 
 
-def click(label):
+def wait_for_label(label, tap=False):
     deadline = time.monotonic() + 90
     xml = b""
     while time.monotonic() < deadline:
@@ -61,10 +61,15 @@ def click(label):
         for node in tree.iter("node"):
             if label in (node.get("content-desc", "") + node.get("text", "")):
                 x, y, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-                adb("shell", "input", "tap", str((x+x2)//2), str((y+y2)//2))
+                if tap:
+                    adb("shell", "input", "tap", str((x+x2)//2), str((y+y2)//2))
                 return
         time.sleep(.4)
     raise RuntimeError("Missing accessibility label: " + label + "\n" + xml.decode())
+
+
+def click(label):
+    wait_for_label(label, tap=True)
 
 
 def launch():
@@ -100,18 +105,17 @@ if __name__ == "__main__":
     assert_saved(2)
     adb("install", "-r", sys.argv[2])
     launch()
-    click("خوانده شده")
-    assert_saved(5)
+    wait_for_label(TEXT)
+    assert_saved(6)
     adb("uninstall", PACKAGE)
     adb("install", sys.argv[2])
     adb("shell", "settings", "put", "system", "font_scale", "1.3")
     launch()
-    click("این فصل را خواندم")
-    time.sleep(1)
+    wait_for_label(TEXT)
     output=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "reader-qualification"
     output.mkdir(exist_ok=True)
     (output / "reader.png").write_bytes(adb("exec-out","screencap","-p"))
     (output / "meminfo.txt").write_bytes(adb("shell","dumpsys","meminfo",PACKAGE))
     (output / "gfxinfo.txt").write_bytes(adb("shell","dumpsys","gfxinfo",PACKAGE))
-    assert_saved(5)
+    assert_saved(6)
     server.shutdown()

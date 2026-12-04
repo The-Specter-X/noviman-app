@@ -4,60 +4,88 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/api.dart';
 
 void main() {
-  test(
-    'Dart reads the seeded Go catalog and exactly the owned translation',
-    () async {
-      const address = String.fromEnvironment(
-        'NOVIMAN_TEST_ORIGIN',
-        defaultValue: 'http://127.0.0.1:8000',
-      );
-      final origin = apiOrigin(address, debug: true);
-      expect(['127.0.0.1', 'localhost'], contains(origin.host));
-      final guest = Api(origin);
-      addTearDown(guest.close);
-      await expectLater(
-        guest.client.get<Object?>('account'),
-        throwsA(
-          isA<DioException>().having(
-            (e) => e.response?.statusCode,
-            'status',
-            401,
-          ),
+  test('Dart reads the seeded Go catalog and exactly the owned translation', () async {
+    const address = String.fromEnvironment(
+      'NOVIMAN_TEST_ORIGIN',
+      defaultValue: 'http://127.0.0.1:8000',
+    );
+    final origin = apiOrigin(address, debug: true);
+    expect(['127.0.0.1', 'localhost'], contains(origin.host));
+    final guest = Api(origin);
+    addTearDown(guest.close);
+    await expectLater(
+      guest.client.get<Object?>('account'),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.response?.statusCode,
+          'status',
+          401,
         ),
-      );
-      final results = await guest.novels('شهر آخرین ستاره‌ها', 1);
-      final novel = results.items.single;
-      final free = (await guest.chapters(
-        novel.id,
-        1,
-      )).items.firstWhere((c) => c.price == 0);
-      expect((await guest.read(free, CancelToken())).body, isNotEmpty);
-      final credentials = await guest.login('reader', 'Noviman-demo-2026!');
-      final signed = Api(origin, token: credentials['token'] as String);
-      addTearDown(() async {
-        try {
-          await signed.logout();
-        } finally {
-          signed.close();
-        }
-      });
-      final options = (await signed.chapters(
-        novel.id,
-        1,
-      )).items.where((v) => v.number == 4);
-      final owned = options.singleWhere((v) => v.owned);
-      expect(owned.group, 'ماه‌نویس');
-      expect((await signed.read(owned, CancelToken())).body, isNotEmpty);
-      await expectLater(
-        signed.read(options.firstWhere((v) => !v.owned), CancelToken()),
-        throwsA(
-          isA<DioException>().having(
-            (e) => e.response?.statusCode,
-            'status',
-            403,
-          ),
+      ),
+    );
+    final results = await guest.novels('شهر آخرین ستاره‌ها', 1);
+    final novel = results.items.single;
+    final free = (await guest.chapters(
+      novel.id,
+      1,
+    )).items.firstWhere((c) => c.price == 0);
+    expect((await guest.read(free, CancelToken())).body, isNotEmpty);
+    final credentials = await guest.login('reader', 'Noviman-demo-2026!');
+    final signed = Api(origin, token: credentials['token'] as String);
+    addTearDown(() async {
+      try {
+        await signed.logout();
+      } finally {
+        signed.close();
+      }
+    });
+    final operation =
+        '896a04d8-1234-4c67-bc25-${(DateTime.now().microsecondsSinceEpoch & 0xffffffffffff).toRadixString(16).padLeft(12, '0')}';
+    final subject = 'پیگیری ${DateTime.now().microsecondsSinceEpoch}';
+    const body = 'درخواست تازه از برنامه';
+    final receipt = await signed.createTicket(subject, body, operation);
+    expect(receipt, isNotNull);
+    final id = receipt!['id'], reference = receipt['reference'];
+    expect(receipt['status'], 'باز');
+    expect((await signed.createTicket(subject, body, operation))?['id'], id);
+    final otherLogin = await guest.login('reader', 'Noviman-demo-2026!');
+    final reopened = Api(origin, token: otherLogin['token'] as String);
+    addTearDown(() async {
+      try {
+        await reopened.logout();
+      } finally {
+        reopened.close();
+      }
+    });
+    final inbox = await reopened.get('tickets');
+    expect((inbox['data'] as List).first['reference'], reference);
+    final conversation = await reopened.get('tickets/$id');
+    expect(conversation['ticket']['status'], 'باز');
+    expect((conversation['data'] as List).single['body'], body);
+    await reopened.client.post<void>(
+      'tickets/$id',
+      data: {'body': 'پیگیری دوم'},
+    );
+    expect(
+      (await signed.get('tickets/$id'))['ticket']['status'],
+      'در حال بررسی',
+    );
+    final options = (await signed.chapters(
+      novel.id,
+      1,
+    )).items.where((v) => v.number == 4);
+    final owned = options.singleWhere((v) => v.owned);
+    expect(owned.group, 'ماه‌نویس');
+    expect((await signed.read(owned, CancelToken())).body, isNotEmpty);
+    await expectLater(
+      signed.read(options.firstWhere((v) => !v.owned), CancelToken()),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.response?.statusCode,
+          'status',
+          403,
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 }

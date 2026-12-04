@@ -45,6 +45,23 @@ class PreviewApi extends Api {
 
 class MemoryStore implements LocalStore {
   final positions = <int, Mark>{};
+  int? latest;
+  @override
+  Future<int?> last(String owner, int novel) async => latest;
+  @override
+  Future<Set<int>> openedOnDevice(String owner, List<int> ids) async =>
+      positions.keys.where(ids.contains).toSet();
+  @override
+  Future<void> recordOpen(
+    String owner,
+    int novel,
+    int translation,
+    int revision,
+  ) async {
+    latest = translation;
+    positions[translation] = Mark(revision, 0, 0, true);
+  }
+
   @override
   Future<Mark?> read(String owner, int translation) async =>
       positions[translation];
@@ -53,6 +70,12 @@ class MemoryStore implements LocalStore {
     positions[translation] = mark;
   }
 
+  @override
+  Future<void> setPreferences(
+    String owner,
+    double font,
+    double spacing,
+  ) async {}
   @override
   Future<({double font, double spacing})> preferences(String owner) async =>
       (font: 20.0, spacing: 1.9);
@@ -146,11 +169,31 @@ void main() {
       await tester.tap(find.text('ترجمه 1'));
       await tester.pumpAndSettle();
       expect(find.text('متن فصل 1'), findsOneWidget);
+      expect(store.latest, 1);
+      expect(store.positions[1]?.complete, true);
+      expect(find.text('این فصل را خواندم'), findsNothing);
+      expect(find.text('کامنت ها'), findsOneWidget);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+      tester.view.padding = const FakeViewPadding(bottom: 48);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await tester.tap(find.byTooltip('تنظیمات خواندن'));
+      await tester.pumpAndSettle();
+      final logicalHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(
+        tester.getBottomLeft(find.widgetWithText(FilledButton, 'ذخیره')).dy,
+        lessThanOrEqualTo(logicalHeight - 48 / tester.view.devicePixelRatio),
+      );
+      await tester.tap(find.text('ذخیره'));
+      await tester.pumpAndSettle();
       api.online = false;
       await tester.tap(find.byTooltip('فصل بعد'));
       await tester.pumpAndSettle();
       expect(find.text('متن فصل 1'), findsOneWidget);
       expect(api.attempts, [1, 2]);
+      expect(store.latest, 1);
+      expect(store.positions.containsKey(2), false);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       api.online = true;
@@ -158,8 +201,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('متن فصل 2'), findsOneWidget);
       expect(find.text('متن فصل 1'), findsNothing);
-      await tester.tap(find.text('این فصل را خواندم'));
-      await tester.pumpAndSettle();
+      expect(store.latest, 2);
+      expect(store.positions[2]?.furthest, 0);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(store.positions[2]?.complete, true);

@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'field_label.dart';
 import 'catalog.dart' show Cover, fa, Notice;
 import 'session.dart';
 
@@ -126,10 +127,12 @@ class FeaturePage extends ConsumerStatefulWidget {
     this.parent,
     this.group,
     this.ticket,
+    this.ticketInfo,
   });
   final String title, path;
   final Map<String, dynamic> query;
   final int? novel, translation, parent, group, ticket;
+  final Json? ticketInfo;
   @override
   ConsumerState<FeaturePage> createState() => _FeaturePageState();
 }
@@ -137,6 +140,7 @@ class FeaturePage extends ConsumerStatefulWidget {
 class _FeaturePageState extends ConsumerState<FeaturePage>
     with WidgetsBindingObserver {
   final rows = <Json>[];
+  final confirmedTickets = <int, Json>{};
   final scroll = ScrollController();
   int page = 0, generation = 0;
   late Map<String, dynamic> query = Map.of(widget.query);
@@ -190,7 +194,14 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
           rows.clear();
           meta = data;
         }
-        rows.addAll((data['data'] as List).cast<Json>());
+        final incoming = (data['data'] as List).cast<Json>();
+        if (widget.path == 'tickets') {
+          final ids = incoming.map((r) => r['id']).toSet();
+          confirmedTickets.removeWhere((id, _) => ids.contains(id));
+          rows.removeWhere((r) => ids.contains(r['id']));
+          if (reset) rows.addAll(confirmedTickets.values.toList().reversed);
+        }
+        rows.addAll(incoming);
         page = requested;
         more = data['more'] == true;
       });
@@ -233,12 +244,87 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
   Future<void> post(String path, Object body) => act(() async {
     await session.api.client.post<void>(path, data: body);
   });
-  Future<void> compose({
-    int? reply,
-    bool review = false,
-    int? report,
-    bool ticket = false,
-  }) async {
+  Future<void> openTicket(Json ticket) async {
+    await pushScreen(
+      context,
+      FeaturePage(
+        ticket['subject'],
+        'tickets/${ticket['id']}',
+        ticket: ticket['id'],
+        ticketInfo: ticket,
+      ),
+    );
+    if (mounted) await load(reset: true);
+  }
+
+  Future<void> writeTicket() async {
+    if (session.id == null || mutating) return;
+    final api = session.api, previous = rows.map((r) => r['id'] as int).toSet();
+    var operation = operationId();
+    (String, String)? sentDraft;
+    var acceptedWithoutReceipt = false;
+    Json? receipt;
+    setState(() => mutating = true);
+    try {
+      final sent = await showDialog<ComposeResult>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => ComposeDialog(
+          subject: widget.ticket == null,
+          attachment: false,
+          title: 'پیام پشتیبانی',
+          send: (draft) async {
+            if (widget.ticket != null) {
+              await api.client.post<void>(
+                widget.path,
+                data: {'body': draft.body},
+              );
+              return;
+            }
+            final nextDraft = (draft.subject, draft.body);
+            if (sentDraft != nextDraft && sentDraft != null) {
+              if (acceptedWithoutReceipt) {
+                throw const ApiProblem(
+                  'درخواست قبلی پذیرفته شده است. برای پیگیری، موضوع و متن اولیه را برگردانید.',
+                );
+              }
+              operation = operationId();
+            }
+            sentDraft = nextDraft;
+            if (!acceptedWithoutReceipt) {
+              receipt = await api.createTicket(
+                draft.subject,
+                draft.body,
+                operation,
+              );
+              acceptedWithoutReceipt = receipt == null;
+            }
+            receipt ??= await api.findSubmittedTicket(
+              draft.subject,
+              draft.body,
+              previous,
+            );
+          },
+        ),
+      );
+      if (!mounted || sent == null || session.api != api) return;
+      if (receipt case final Json row) {
+        setState(() {
+          confirmedTickets[row['id'] as int] = row;
+          rows.removeWhere((r) => r['id'] == row['id']);
+          rows.insert(0, row);
+        });
+        if (scroll.hasClients) scroll.jumpTo(0);
+        await openTicket(row);
+      } else {
+        await load(reset: true);
+      }
+    } finally {
+      if (mounted) setState(() => mutating = false);
+    }
+  }
+
+  Future<void> compose({int? reply, bool review = false, int? report}) async {
     if (session.id == null) {
       message(context, 'برای ارسال وارد حساب شوید.');
       return;
@@ -246,46 +332,18 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     final draft = await showDialog<ComposeResult>(
       context: context,
       builder: (_) => ComposeDialog(
-        subject: ticket && widget.ticket == null,
+        subject: false,
         attachment: thread && report == null,
         title: report != null
             ? 'گزارش دیدگاه'
             : review
             ? 'نوشتن نقد'
-            : ticket
-            ? 'پیام پشتیبانی'
             : 'نوشتن دیدگاه',
       ),
     );
     if (draft == null || !mounted) return;
     if (report != null) {
       await post('comments/$report/report', {'reason': draft.body});
-      return;
-    }
-    if (ticket) {
-      await act(() async {
-        final creating = widget.ticket == null;
-        final response = await session.api.client.post<Object?>(
-          widget.path,
-          data: {'body': draft.body, if (creating) 'subject': draft.subject},
-          options: creating
-              ? Options(headers: {'Prefer': 'return=representation'})
-              : null,
-        );
-        if (!mounted) return;
-        final saved = response.data;
-        if (creating && saved is Json && saved['id'] is int) {
-          // Keep the confirmed ticket visible even if the following list refresh fails.
-          setState(() {
-            rows.removeWhere((r) => r['id'] == saved['id']);
-            rows.insert(0, saved);
-          });
-          message(context, 'تیکت ثبت شد · ${saved['reference']}');
-        } else {
-          message(context, creating ? 'تیکت ثبت شد.' : 'پاسخ ثبت شد.');
-        }
-        if (scroll.hasClients) scroll.jumpTo(0);
-      });
       return;
     }
     await act(() async {
@@ -356,7 +414,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: const Icon(Icons.chevron_left),
+          trailing: const Icon(Icons.chevron_right),
           onTap: () => pushScreen(
             context,
             FeaturePage(name, 'groups/${r['id']}', group: r['id']),
@@ -389,13 +447,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       return ListTile(
         title: Text(r['subject']),
         subtitle: Text("${r['reference']} · ${r['status']}"),
-        onTap: () async {
-          await pushScreen(
-            context,
-            FeaturePage(r['subject'], 'tickets/${r['id']}', ticket: r['id']),
-          );
-          if (mounted) await load(reset: true);
-        },
+        onTap: () => openTicket(r),
       );
     }
     if (!thread) {
@@ -651,9 +703,17 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       ];
     }
     if (widget.path.startsWith('tickets')) {
+      final ticket = meta['ticket'] as Json? ?? widget.ticketInfo;
       return [
+        if (ticket != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SelectableText(
+              "${ticket['reference']} · ${ticket['status']}",
+            ),
+          ),
         OutlinedButton.icon(
-          onPressed: mutating ? null : () => compose(ticket: true),
+          onPressed: mutating || busy ? null : writeTicket,
           icon: const Icon(Icons.edit),
           label: Text(widget.ticket == null ? 'درخواست جدید' : 'پاسخ'),
         ),
@@ -799,9 +859,11 @@ class ComposeDialog extends StatefulWidget {
     required this.title,
     required this.subject,
     required this.attachment,
+    this.send,
   });
   final String title;
   final bool subject, attachment;
+  final Future<void> Function(ComposeResult)? send;
   @override
   State<ComposeDialog> createState() => _ComposeDialogState();
 }
@@ -809,7 +871,41 @@ class ComposeDialog extends StatefulWidget {
 class _ComposeDialogState extends State<ComposeDialog> {
   final body = TextEditingController(), subject = TextEditingController();
   XFile? file;
-  bool spoiler = false;
+  bool spoiler = false, sending = false;
+  String? error;
+  Future<void> submit() async {
+    if (sending) return;
+    final draft = ComposeResult(
+      body.text.trim(),
+      subject.text.trim(),
+      spoiler,
+      file,
+    );
+    if ((draft.body.isEmpty && file == null) ||
+        (widget.subject && draft.subject.isEmpty)) {
+      setState(
+        () => error = widget.subject
+            ? 'موضوع و متن درخواست را وارد کنید.'
+            : 'متن پیام را وارد کنید.',
+      );
+      return;
+    }
+    setState(() {
+      sending = true;
+      error = null;
+    });
+    try {
+      await widget.send?.call(draft);
+      if (mounted) Navigator.pop(context, draft);
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = problem(e);
+          sending = false;
+        });
+    }
+  }
+
   @override
   void dispose() {
     body.dispose();
@@ -818,71 +914,75 @@ class _ComposeDialogState extends State<ComposeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.subject)
-            TextField(
-              controller: subject,
-              maxLength: 150,
-              decoration: const InputDecoration(labelText: 'موضوع'),
-            ),
-          TextField(
-            controller: body,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(labelText: 'متن'),
-          ),
-          if (widget.attachment) ...[
-            CheckboxListTile(
-              value: spoiler,
-              onChanged: (v) => setState(() => spoiler = v ?? false),
-              title: const Text('حاوی اسپویلر'),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                final picked = await openFile(
-                  acceptedTypeGroups: [
-                    const XTypeGroup(
-                      label: 'تصویر',
-                      mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-                    ),
-                  ],
-                );
-                if (mounted && picked != null) setState(() => file = picked);
-              },
-              icon: const Icon(Icons.attachment),
-              label: Text(file?.name ?? 'انتخاب تصویر'),
-            ),
-          ],
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('بازگشت'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if ((body.text.trim().isNotEmpty || file != null) &&
-              (!widget.subject || subject.text.trim().isNotEmpty)) {
-            Navigator.pop(
-              context,
-              ComposeResult(
-                body.text.trim(),
-                subject.text.trim(),
-                spoiler,
-                file,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !sending,
+    child: AlertDialog(
+      title: Text(widget.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.subject)
+              FieldLabel(
+                'موضوع',
+                child: TextField(
+                  enabled: !sending,
+                  controller: subject,
+                  maxLength: 150,
+                ),
               ),
-            );
-          }
-        },
-        child: const Text('ارسال'),
+            FieldLabel(
+              'متن',
+              child: TextField(
+                enabled: !sending,
+                controller: body,
+                minLines: 2,
+                maxLines: 5,
+              ),
+            ),
+            if (error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (widget.attachment) ...[
+              CheckboxListTile(
+                value: spoiler,
+                onChanged: (v) => setState(() => spoiler = v ?? false),
+                title: const Text('حاوی اسپویلر'),
+              ),
+              TextButton.icon(
+                onPressed: () async {
+                  final picked = await openFile(
+                    acceptedTypeGroups: [
+                      const XTypeGroup(
+                        label: 'تصویر',
+                        mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+                      ),
+                    ],
+                  );
+                  if (mounted && picked != null) setState(() => file = picked);
+                },
+                icon: const Icon(Icons.attachment),
+                label: Text(file?.name ?? 'انتخاب تصویر'),
+              ),
+            ],
+          ],
+        ),
       ),
-    ],
+      actions: [
+        TextButton(
+          onPressed: sending ? null : () => Navigator.pop(context),
+          child: const Text('بازگشت'),
+        ),
+        FilledButton(
+          onPressed: sending ? null : submit,
+          child: Text(sending ? 'در حال ارسال…' : 'ارسال'),
+        ),
+      ],
+    ),
   );
 }

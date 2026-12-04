@@ -46,10 +46,11 @@ class Variant {
       group = data['group'] as String,
       title = data['title'] as String,
       price = data['price'] as int,
-      owned = data['owned'] as bool;
+      owned = data['owned'] as bool,
+      opened = data['read'] == true;
   final int id, number, groupId, price;
   final String group, title;
-  final bool owned;
+  final bool owned, opened;
   bool get locked => price > 0 && !owned;
 }
 
@@ -147,6 +148,51 @@ class Api {
 
   Future<Json> get(String path, {Map<String, dynamic>? query}) async =>
       (await client.get<Json>(path, queryParameters: query)).data!;
+  Future<Json?> createTicket(
+    String subject,
+    String body,
+    String operation,
+  ) async {
+    final response = await client.post<Object?>(
+      'tickets',
+      data: {'subject': subject, 'body': body, 'operation': operation},
+      options: Options(headers: {'Prefer': 'return=representation'}),
+    );
+    final row = response.data;
+    if (row is Json &&
+        row['id'] is int &&
+        row['reference'] is String &&
+        (row['reference'] as String).isNotEmpty &&
+        row['subject'] == subject &&
+        row['status'] is String) {
+      return row;
+    }
+    // A previous Go release acknowledged writes with 204 and no receipt.
+    if (response.statusCode == 204) return null;
+    throw const ApiProblem('سرور شمارهٔ پیگیری معتبری برنگرداند.');
+  }
+
+  Future<Json> findSubmittedTicket(
+    String subject,
+    String body,
+    Set<int> previous,
+  ) async {
+    final list = await get('tickets');
+    final matches = (list['data'] as List)
+        .cast<Json>()
+        .where((r) => !previous.contains(r['id']) && r['subject'] == subject)
+        .toList();
+    if (matches.length == 1) {
+      final row = matches.single,
+          thread = await get('tickets/${matches.single['id']}');
+      if ((thread['data'] as List).cast<Json>().firstOrNull?['body'] == body)
+        return row;
+    }
+    throw const ApiProblem(
+      'سرور درخواست را پذیرفت اما شمارهٔ پیگیری هنوز در فهرست نیست. برای بررسی دوباره، ارسال را بزنید.',
+    );
+  }
+
   Future<Json> position(int id, Json? mark) async {
     if (mark == null) return get('translations/$id/position');
     return (await client.put<Json>(

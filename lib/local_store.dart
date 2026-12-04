@@ -30,7 +30,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 5,
+      version: 6,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -41,6 +41,7 @@ class LocalStore {
         await createSync(db);
         await addParagraphs(db);
         await createAppearance(db);
+        await addOpenTime(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -52,6 +53,7 @@ class LocalStore {
         if (oldVersion < 3) await createSync(db);
         if (oldVersion < 4) await addParagraphs(db);
         if (oldVersion < 5) await createAppearance(db);
+        if (oldVersion < 6) await addOpenTime(db);
       },
     ),
   );
@@ -70,6 +72,34 @@ class LocalStore {
       'palette': name,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
+
+  static Future<void> addOpenTime(Database db) => db.execute(
+    'ALTER TABLE marks ADD COLUMN opened_ms INTEGER NOT NULL DEFAULT 0',
+  );
+
+  Future<Set<int>> openedOnDevice(String owner, List<int> ids) async {
+    final db = await _database, result = <int>{};
+    for (var start = 0; start < ids.length; start += 500) {
+      final batch = ids.skip(start).take(500).toList();
+      final placeholders = List.filled(batch.length, '?').join(',');
+      final rows = await db.rawQuery(
+        'SELECT translation FROM marks WHERE owner=? AND translation IN ($placeholders)',
+        [owner, ...batch],
+      );
+      result.addAll(rows.map((row) => row['translation'] as int));
+    }
+    return result;
+  }
+
+  Future<int> lastOpenedMillis(String owner, int translation) async =>
+      (await (await _database).query(
+            'marks',
+            columns: ['opened_ms'],
+            where: 'owner=? AND translation=?',
+            whereArgs: [owner, translation],
+          )).firstOrNull?['opened_ms']
+          as int? ??
+      0;
 
   static Future<void> addParagraphs(Database db) async {
     await db.execute('ALTER TABLE marks ADD COLUMN paragraph INTEGER');
@@ -152,12 +182,31 @@ class LocalStore {
     changes.add(owner);
   }
 
-  Future<void> remember(String owner, int novel, int translation) async {
-    await (await _database).insert('recent', {
-      'owner': owner,
-      'novel': novel,
-      'translation': translation,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  Future<void> recordOpen(
+    String owner,
+    int novel,
+    int translation,
+    int revision,
+  ) async {
+    final db = await _database;
+    await db.transaction((txn) async {
+      final ms = DateTime.now().millisecondsSinceEpoch;
+      await txn.rawInsert(
+        'INSERT OR IGNORE INTO marks(owner,translation,revision,offset,furthest,complete) VALUES(?,?,?,0,0,1)',
+        [owner, translation, revision],
+      );
+      final sync = !owner.endsWith('/guest') && await _enabled(txn, owner);
+      await txn.rawUpdate(
+        'UPDATE marks SET complete=1, opened_ms=?, dirty=max(dirty,?), seq=seq+1 WHERE owner=? AND translation=?',
+        [ms, sync ? 1 : 0, owner, translation],
+      );
+      await txn.insert('recent', {
+        'owner': owner,
+        'novel': novel,
+        'translation': translation,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    changes.add(owner);
   }
 
   Future<int?> last(String owner, int novel) async =>
@@ -247,6 +296,7 @@ class LocalStore {
       if (!await enabled(owner)) return;
       final result = await api.position(m['translation'] as int, {
         'base': m['base'],
+        if ((m['opened_ms'] as int) > 0) 'opened_ms': m['opened_ms'],
         'paragraph': m['paragraph'],
         'column': m['text_column'],
         'offset': m['offset'],
@@ -298,6 +348,10 @@ class LocalStore {
         'translation': id,
         'base': r['base'],
         'seq': old?['seq'] ?? 0,
+        'opened_ms': (old?['opened_ms'] as int? ?? 0).clamp(
+          r['opened_ms'] as int? ?? 0,
+          1 << 53,
+        ),
         'dirty': 0,
         'revision': retainLegacy ? old['revision'] : r['revision'],
         'offset': retainLegacy ? old['offset'] : r['offset'],

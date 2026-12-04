@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
+import 'field_label.dart';
 import 'media.dart';
 import 'features.dart';
 
@@ -78,6 +79,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   int? preferred, last;
   bool awaitingCheckout = false;
   final variants = <Variant>[];
+  final opened = <int>{};
+  int openedGeneration = 0;
   Chapter? active;
   Mark? mark;
   double font = 20, spacing = 1.9;
@@ -97,9 +100,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     final s = ref.read(sessionProvider),
         store = ref.read(storeProvider),
         n = widget.novel.id;
+    final generation = openedGeneration;
     try {
       final saved = await store.last(s.owner, n);
-      if (mounted) setState(() => last = saved);
+      if (mounted && generation == openedGeneration)
+        setState(() => last = saved);
     } catch (_) {}
     if (s.id == null) return;
     try {
@@ -108,10 +113,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         try {
           final j = await s.api.get('novels/$n/bookmark');
           if (!mounted) return;
-          if (last == null &&
-              j['last_translation'] is int &&
-              await store.enabled(s.owner)) {
-            if (mounted) setState(() => last = j['last_translation'] as int);
+          if (j['last_translation'] is int && await store.enabled(s.owner)) {
+            final localTime = last == null
+                ? 0
+                : await store.lastOpenedMillis(s.owner, last!);
+            if (mounted &&
+                generation == openedGeneration &&
+                (last == null ||
+                    (j['last_opened_ms'] as int? ?? 0) > localTime &&
+                        localTime > 0)) {
+              setState(() => last = j['last_translation'] as int);
+            }
           }
           await store.setBookmark(
             s.owner,
@@ -210,11 +222,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
             context: context,
             builder: (ctx) => AlertDialog(
               title: const Text('رفتن به فصل'),
-              content: TextField(
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                onSubmitted: (v) => Navigator.pop(ctx, int.tryParse(v)),
-                decoration: const InputDecoration(labelText: 'شماره فصل'),
+              content: FieldLabel(
+                'شماره فصل',
+                child: TextField(
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  onSubmitted: (v) => Navigator.pop(ctx, int.tryParse(v)),
+                ),
               ),
             ),
           )
@@ -286,13 +300,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       error = null;
     });
     try {
-      final result = await ref
-          .read(sessionProvider)
-          .api
-          .chapters(widget.novel.id, page + 1);
+      final session = ref.read(sessionProvider),
+          store = ref.read(storeProvider);
+      final result = await session.api.chapters(widget.novel.id, page + 1);
+      final ids = result.items.map((v) => v.id).toList();
+      final known = <int>{};
+      try {
+        known.addAll(await store.openedOnDevice(session.owner, ids));
+        if (session.id != null && await store.enabled(session.owner)) {
+          known.addAll(result.items.where((v) => v.opened).map((v) => v.id));
+        }
+      } catch (_) {
+        // A local history error must not prevent browsing an online catalog.
+      }
       if (mounted) {
         setState(() {
           variants.addAll(result.items);
+          opened.addAll(known);
           more = result.more;
           page++;
         });
@@ -368,6 +392,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       comic?.dispose();
       comic = next;
       setState(() {
+        openedGeneration++;
+        opened.add(v.id);
         last = v.id;
         restoredTranslation.value = v.id;
         active = chapter;
@@ -376,8 +402,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         spacing = prefs.spacing;
       });
       try {
-        await store.remember(owner, widget.novel.id, v.id);
-      } catch (_) {}
+        await store.recordOpen(owner, widget.novel.id, v.id, chapter.revision);
+      } catch (_) {
+        if (mounted && !token.isCancelled)
+          message(context, 'ذخیرهٔ سابقهٔ خواندن روی دستگاه انجام نشد.');
+      }
     } catch (e) {
       if (mounted && !token.isCancelled) {
         ScaffoldMessenger.of(context)
@@ -451,17 +480,41 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     if (mounted && chosen != null && active == current) await open(chosen);
   }
 
-  Widget variantTile(Variant v, VoidCallback tap) => ListTile(
-    leading: Icon(v.locked ? Icons.lock_outline : Icons.menu_book_outlined),
-    title: Text(v.group),
-    subtitle: Text(v.title),
-    onTap: tap,
-    trailing: Text(
-      v.owned
-          ? 'خریداری‌شده'
-          : v.price == 0
-          ? 'رایگان'
-          : '${fa(v.price)} سکه',
+  void comments(Variant v) {
+    if (v.locked) return;
+    final novel = widget.novel.id;
+    pushScreen(
+      context,
+      FeaturePage(
+        'کامنت ها',
+        'novels/$novel/discussion',
+        novel: novel,
+        translation: v.id,
+        query: {'translation': v.id},
+      ),
+    );
+  }
+
+  Widget variantTile(Variant v, VoidCallback tap) => Material(
+    color: opened.contains(v.id)
+        ? Theme.of(context).colorScheme.primary.withValues(alpha: .07)
+        : Colors.transparent,
+    child: ListTile(
+      leading: v.locked
+          ? const Icon(Icons.lock_outline)
+          : opened.contains(v.id)
+          ? const Icon(Icons.check_circle_outline, semanticLabel: 'خوانده شده')
+          : const Icon(Icons.menu_book_outlined),
+      title: Text(v.group),
+      subtitle: Text(v.title),
+      onTap: tap,
+      trailing: Text(
+        v.owned
+            ? 'خریداری‌شده'
+            : v.price == 0
+            ? 'رایگان'
+            : '${fa(v.price)} سکه',
+      ),
     ),
   );
 
@@ -482,6 +535,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                     store: ref.read(storeProvider),
                     owner: ref.read(sessionProvider).owner,
                     exit: leave,
+                    onComments: busy ? null : () => comments(c.variant),
                     previous: busy ? null : () => neighbor(false),
                     next: busy ? null : () => neighbor(true),
                   )
@@ -494,6 +548,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                     spacing: spacing,
                     store: ref.read(storeProvider),
                     onExit: leave,
+                    onComments: () => comments(c.variant),
                     onPrevious: variants.any((v) => v.number < c.variant.number)
                         ? () => neighbor(false)
                         : null,
@@ -651,16 +706,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                               Align(
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: TextButton(
-                                  onPressed: () => pushScreen(
-                                    context,
-                                    FeaturePage(
-                                      'کامنت ها',
-                                      'novels/${n.id}/discussion',
-                                      novel: n.id,
-                                      translation: v.id,
-                                      query: {'translation': v.id},
-                                    ),
-                                  ),
+                                  onPressed: () => comments(v),
                                   child: const Text('کامنت ها'),
                                 ),
                               ),

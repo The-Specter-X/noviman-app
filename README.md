@@ -44,13 +44,13 @@ flutter run --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
 1. On the local demo server, search for **شهر آخرین ستاره‌ها**. Open a free translation of chapters 1–3.
 2. Disconnect after the chapter loads. Finish the open novel or read comic segments that have arrived. Opening another chapter requires a connection. Exiting the chapter, switching chapters or changing accounts clears the comic session.
 3. Reconnect. On the local demo only, sign in as `reader` with `Noviman-demo-2026!`. Open chapter 4 from **ماه‌نویس**. The reader owns that translation and sees the other group's translation as locked.
-4. Scroll forward, return to an earlier passage, leave and reopen. The current position and furthest point are independent. Marking a chapter read is an explicit action.
+4. Scroll forward, return to an earlier passage, leave and reopen. The current position and furthest point are independent. The translation shows a read indicator as soon as it opens, even if you immediately leave it.
 
 ## API, storage and tests
 
 The [Go routes](https://github.com/The-Specter-X/noviman-go/blob/main/internal/noviman/routes.go) define the API. Catalog lists return `data` and `more`. A valid device token identifies a signed-in reader. The server checks the selected translation before returning content or private comic segments. Logout clears local credentials, and online logout also revokes the device token. Accounts can view prior purchases and their wallet in the preview.
 
-SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 4 migrates versions 1–3 in place. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
+SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 6 migrates older installations in place. Opening an admitted translation marks just that translation as read. Continue reading restores the last opened translation and its position. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
 
 On Linux install `libsqlite3-dev` for the storage migration test. Run the last command against a disposable seeded Go server on loopback.
 

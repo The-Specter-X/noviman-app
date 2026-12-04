@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'field_label.dart';
 import 'catalog.dart' show Notice;
 
 class Filters extends StatefulWidget {
@@ -22,27 +23,33 @@ class _FiltersState extends State<Filters> {
   }
 
   Widget choice(String key, String name, Map<dynamic, dynamic> options) =>
-      DropdownButtonFormField<String>(
-        initialValue: values[key]?.toString() ?? '',
-        decoration: InputDecoration(labelText: name),
-        isExpanded: true,
-        items: [
-          const DropdownMenuItem(value: '', child: Text('همه')),
-          for (final e in options.entries)
-            DropdownMenuItem(
-              value: e.key.toString(),
-              child: Text(e.value.toString(), overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: (v) {
-          setState(() {
-            if (v == null || v.isEmpty) {
-              values.remove(key);
-            } else {
-              values[key] = v;
-            }
-          });
-        },
+      FieldLabel(
+        name,
+        child: DropdownButtonFormField<String>(
+          initialValue: values[key]?.toString() ?? '',
+          decoration: const InputDecoration(),
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem(value: '', child: Text('همه')),
+            for (final e in options.entries)
+              DropdownMenuItem(
+                value: e.key.toString(),
+                child: Text(
+                  e.value.toString(),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (v) {
+            setState(() {
+              if (v == null || v.isEmpty) {
+                values.remove(key);
+              } else {
+                values[key] = v;
+              }
+            });
+          },
+        ),
       );
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -74,7 +81,7 @@ class _FiltersState extends State<Filters> {
               const SizedBox(height: 20),
               choice('status', 'وضعیت', data['statuses']),
               const SizedBox(height: 20),
-              choice('group', 'گروه', {
+              choice('group', 'گروه مترجم', {
                 for (final e in data['groups']) e['id']: e['name'],
               }),
               const SizedBox(height: 24),
@@ -105,10 +112,12 @@ class _FiltersState extends State<Filters> {
                 ],
               ),
               const SizedBox(height: 24),
-              TextField(
-                controller: min,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'حداقل تعداد فصل'),
+              FieldLabel(
+                'حداقل تعداد فصل',
+                child: TextField(
+                  controller: min,
+                  keyboardType: TextInputType.number,
+                ),
               ),
               const SizedBox(height: 12),
               CheckboxListTile(

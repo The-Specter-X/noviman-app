@@ -51,6 +51,26 @@ void main() {
     );
     await db.close();
   });
+  test('opening nonconsecutive translations keeps only those marks and restores the last actual visit', () async {
+    sqfliteFfiInit();
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/visits.db';
+    var store = LocalStore(factory: databaseFactoryFfi, path: path);
+    await store.recordOpen('alice', 1, 5, 1);
+    await store.save('alice', 5, const Mark(1, 38, 46, true, fraction: .46));
+    await store.recordOpen('alice', 1, 10, 1);
+    expect(await store.last('alice', 1), 10);
+    await store.recordOpen('alice', 1, 5, 1);
+    await store.close();
+    store = LocalStore(factory: databaseFactoryFfi, path: path);
+    expect(await store.last('alice', 1), 5);
+    expect(await store.openedOnDevice('alice', [5, 6, 7, 8, 9, 10]), {5, 10});
+    expect(await store.openedOnDevice('bob', [5, 10]), isEmpty);
+    expect((await store.read('alice', 5))?.offset, 38);
+    await store.close();
+  });
+
   test('Persian half spaces, blank paragraphs and supplementary Unicode round trip', () {
     const novel = 'فصل ۱۲ 🌓\n\nماه‌نویس A9!';
     final index = ParagraphIndex(novel);

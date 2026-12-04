@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:noviman/api.dart';
+import 'package:noviman/catalog.dart';
+import 'package:noviman/account_form.dart';
 import 'package:noviman/appearance.dart';
 import 'package:noviman/features.dart';
 import 'package:noviman/filters.dart';
@@ -32,11 +34,11 @@ class PaletteStore implements LocalStore {
 
 void main() {
   testWidgets(
-    'a submitted ticket is visible even if refreshing fails, and reopens from the server',
+    'a confirmed ticket opens its thread, survives a stale list, and reopens from the server',
     (tester) async {
       final session = Session(Uri.parse('https://test.invalid'))..id = 7;
       addTearDown(session.api.close);
-      var created = false, failRefresh = false;
+      var created = false, stale = false, listReads = 0;
       final row = {
         'id': 42,
         'subject': 'پیگیری',
@@ -49,14 +51,12 @@ void main() {
             Object data;
             if (request.method == 'POST') {
               expect(request.headers['Prefer'], 'return=representation');
-              expect(request.data, {'subject': 'پیگیری', 'body': 'متن تیکت'});
+              expect(request.data['subject'], 'پیگیری');
+              expect(request.data['body'], 'متن تیکت');
+              expect(request.data['operation'], isNotEmpty);
               created = true;
-              failRefresh = true;
+              stale = true;
               data = row;
-            } else if (failRefresh) {
-              failRefresh = false;
-              handler.reject(DioException(requestOptions: request));
-              return;
             } else if (request.path == 'tickets/42') {
               data = {
                 'data': [
@@ -65,8 +65,9 @@ void main() {
                 'more': false,
               };
             } else {
+              listReads++;
               data = {
-                'data': [if (created) row],
+                'data': [if (created && !stale) row],
                 'more': false,
               };
             }
@@ -95,12 +96,96 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('پیگیری'), findsOneWidget);
       expect(find.text('NV-42 · باز'), findsOneWidget);
+      expect(find.text('متن تیکت'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(listReads, greaterThan(1));
+      expect(find.text('NV-42 · باز'), findsOneWidget);
+      stale = false;
       await tester.tap(find.byTooltip('به‌روزرسانی'));
       await tester.pumpAndSettle();
       expect(find.text('پیگیری'), findsOneWidget);
       await tester.tap(find.text('پیگیری'));
       await tester.pumpAndSettle();
       expect(find.text('متن تیکت'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'credentials errors stay beside the password, settings stays out of sign-in',
+    (tester) async {
+      final session = Session(Uri.parse('https://test.invalid'));
+      addTearDown(session.api.close);
+      session.api.client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (r, h) {
+            h.reject(
+              DioException.badResponse(
+                statusCode: 401,
+                requestOptions: r,
+                response: Response(requestOptions: r, statusCode: 401),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sessionProvider.overrideWithValue(session)],
+          child: app(const AccountScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('پوستهٔ برنامه'), findsNothing);
+      await tester.enterText(find.byType(TextField).first, 'reader');
+      await tester.enterText(find.byType(TextField).last, 'incorrect');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final error = find.text(
+        'نام کاربری یا رمز عبور اشتباه است. دوباره تلاش کنید.',
+      );
+      expect(error, findsOneWidget);
+      expect(
+        tester.getBottomLeft(error).dy,
+        lessThan(
+          tester.getTopLeft(find.widgetWithText(FilledButton, 'ورود')).dy,
+        ),
+      );
+    },
+  );
+
+  testWidgets(
+    'email verification is offered only for an unverified current address',
+    (tester) async {
+      final session = Session(Uri.parse('https://test.invalid'))..id = 7;
+      addTearDown(session.api.close);
+      var verified = false;
+      session.api.client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (r, h) => h.resolve(
+            Response(
+              requestOptions: r,
+              data: {'email': 'reader@example.test', 'verified': verified},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sessionProvider.overrideWithValue(session)],
+          child: app(const EmailSettings()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('درخواست پیوند تأیید ایمیل'), findsOneWidget);
+      verified = true;
+      await tester.tap(find.byTooltip('به‌روزرسانی'));
+      await tester.pumpAndSettle();
+      expect(find.text('درخواست پیوند تأیید ایمیل'), findsNothing);
+      await tester.tap(find.text('تغییر نشانی ایمیل'));
+      await tester.pumpAndSettle();
+      expect(find.text('ایمیل جدید'), findsOneWidget);
+      expect(find.text('رمز عبور فعلی'), findsOneWidget);
     },
   );
 
@@ -182,6 +267,16 @@ void main() {
           greaterThanOrEqualTo(16),
         );
       }
+      for (final pair in ['ترتیب', 'وضعیت', 'گروه مترجم'].indexed) {
+        expect(
+          tester.getBottomLeft(find.text(pair.$2)).dy,
+          lessThan(tester.getTopLeft(fields.at(pair.$1)).dy),
+        );
+      }
+      await tester.tap(fields.first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('محبوب').last);
+      await tester.pumpAndSettle();
       final min = find.byType(TextField);
       final list = find
           .descendant(

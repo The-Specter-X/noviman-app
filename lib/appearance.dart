@@ -44,6 +44,15 @@ ThemeData readerTheme([ReaderPalette palette = ReaderPalette.dark]) {
   );
 }
 
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('تنظیمات')),
+    body: SafeArea(child: ListView(children: const [AppearanceTile()])),
+  );
+}
+
 class AppearanceTile extends ConsumerWidget {
   const AppearanceTile({super.key});
 

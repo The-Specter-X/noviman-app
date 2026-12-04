@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
 import 'local_store.dart';
+import 'reader_controls.dart';
 import 'catalog.dart' show fa, Notice;
 
 class ComicSession extends ChangeNotifier {
@@ -164,20 +165,20 @@ class ComicReader extends StatefulWidget {
     required this.exit,
     this.next,
     this.previous,
+    this.onComments,
   });
   final ComicSession session;
   final Mark? mark;
   final LocalStore store;
   final String owner;
   final VoidCallback exit;
-  final VoidCallback? next, previous;
+  final VoidCallback? next, previous, onComments;
   @override
   State<ComicReader> createState() => _ComicReaderState();
 }
 
 class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
   late int page = widget.session.focus, furthest = widget.mark?.furthest ?? 0;
-  late bool complete = widget.mark?.complete ?? false;
   late final pages = PageController(initialPage: page);
   bool saveError = false;
   @override
@@ -199,7 +200,7 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
           c.revision,
           c.segments[page].id,
           furthest,
-          complete,
+          true,
           fraction: fraction,
         ),
       );
@@ -278,29 +279,10 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
               ),
             ),
             Text('${fa(page + 1)} از ${fa(c.segments.length)}'),
-            Wrap(
-              alignment: WrapAlignment.center,
-              children: [
-                IconButton(
-                  tooltip: 'فصل قبل',
-                  onPressed: widget.previous,
-                  icon: const Icon(Icons.skip_previous),
-                ),
-                TextButton(
-                  onPressed: complete
-                      ? null
-                      : () {
-                          setState(() => complete = true);
-                          save();
-                        },
-                  child: Text(complete ? 'خوانده شده' : 'این فصل را خواندم'),
-                ),
-                IconButton(
-                  tooltip: 'فصل بعد',
-                  onPressed: widget.next,
-                  icon: const Icon(Icons.skip_next),
-                ),
-              ],
+            ReaderControls(
+              previous: widget.previous,
+              next: widget.next,
+              comments: widget.onComments,
             ),
           ],
         ),
@@ -442,11 +424,5 @@ class CoverCache {
     } finally {
       http.close();
     }
-  }
-
-  static Future<void> clear() async {
-    await _writes;
-    final dir = await _root();
-    if (await dir.exists()) await dir.delete(recursive: true);
   }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'api.dart';
 import 'catalog.dart';
 import 'local_store.dart';
+import 'reader_controls.dart';
 
 // Paragraphs start after LF. Columns use Dart/Flutter UTF-16 code units.
 class ParagraphIndex {
@@ -45,6 +46,7 @@ class ChapterReader extends StatefulWidget {
     required this.font,
     required this.spacing,
     required this.onExit,
+    required this.onComments,
     required this.onNext,
     required this.onPrevious,
     required this.busy,
@@ -54,7 +56,7 @@ class ChapterReader extends StatefulWidget {
   final String owner;
   final LocalStore store;
   final double font, spacing;
-  final VoidCallback onExit;
+  final VoidCallback onExit, onComments;
   final VoidCallback? onNext, onPrevious;
   final bool busy;
   @override
@@ -69,10 +71,9 @@ class _ChapterReaderState extends State<ChapterReader>
   late double font, spacing;
   late int offset, furthest;
   late final index = ParagraphIndex(widget.chapter.body);
-  late bool complete;
   bool controls = true, restoring = true, storageError = false;
   Timer? checkpoint;
-  (int, int, bool)? lastWrite;
+  (int, int)? lastWrite;
   Size? previousSize;
   double? previousScale;
   RenderParagraph? get paragraph {
@@ -87,7 +88,6 @@ class _ChapterReaderState extends State<ChapterReader>
     font = widget.font;
     spacing = widget.spacing;
     furthest = mark?.furthest ?? 0;
-    complete = mark?.complete ?? false;
     offset = mark == null
         ? 0
         : mark.revision == widget.chapter.revision
@@ -145,7 +145,7 @@ class _ChapterReaderState extends State<ChapterReader>
   }
 
   Future<void> save() async {
-    final state = (offset, furthest, complete);
+    final state = (offset, furthest);
     if (state == lastWrite) return;
     lastWrite = state;
     try {
@@ -157,7 +157,7 @@ class _ChapterReaderState extends State<ChapterReader>
           widget.chapter.revision,
           offset,
           furthest,
-          complete,
+          true,
           paragraph: location.$1,
           column: location.$2,
           fraction: widget.chapter.body.isEmpty
@@ -205,32 +205,36 @@ class _ChapterReaderState extends State<ChapterReader>
       useSafeArea: true,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, change) => SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('اندازهٔ نوشته · ${fa(f.round())}'),
-              Slider(
-                value: f,
-                min: 16,
-                max: 32,
-                divisions: 8,
-                onChanged: (v) => change(() => f = v),
-              ),
-              const Text('فاصلهٔ خط‌ها'),
-              Slider(
-                value: s,
-                min: 1.3,
-                max: 2.5,
-                divisions: 6,
-                onChanged: (v) => change(() => s = v),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('ذخیره'),
-              ),
-            ],
+        builder: (ctx, change) => SafeArea(
+          top: false,
+          minimum: const EdgeInsets.only(bottom: 12),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('اندازهٔ نوشته · ${fa(f.round())}'),
+                Slider(
+                  value: f,
+                  min: 16,
+                  max: 32,
+                  divisions: 8,
+                  onChanged: (v) => change(() => f = v),
+                ),
+                const Text('فاصلهٔ خط‌ها'),
+                Slider(
+                  value: s,
+                  min: 1.3,
+                  max: 2.5,
+                  divisions: 6,
+                  onChanged: (v) => change(() => s = v),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('ذخیره'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -296,37 +300,10 @@ class _ChapterReaderState extends State<ChapterReader>
               ),
             ),
             if (controls)
-              Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: 'فصل بعد',
-                    onPressed: widget.busy ? null : widget.onNext,
-                    icon: const Icon(
-                      Icons.arrow_forward_ios,
-                      textDirection: TextDirection.ltr,
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: complete
-                        ? null
-                        : () {
-                            setState(() => complete = true);
-                            save();
-                          },
-                    icon: Icon(complete ? Icons.check_circle : Icons.check),
-                    label: Text(complete ? 'خوانده شده' : 'این فصل را خواندم'),
-                  ),
-                  IconButton(
-                    tooltip: 'فصل قبل',
-                    onPressed: widget.busy ? null : widget.onPrevious,
-                    icon: const Icon(
-                      Icons.arrow_back_ios_new,
-                      textDirection: TextDirection.ltr,
-                    ),
-                  ),
-                ],
+              ReaderControls(
+                previous: widget.busy ? null : widget.onPrevious,
+                next: widget.busy ? null : widget.onNext,
+                comments: widget.busy ? null : widget.onComments,
               ),
           ],
         ),

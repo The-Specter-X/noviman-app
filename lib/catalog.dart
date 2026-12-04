@@ -4,6 +4,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import 'api.dart';
+import 'field_label.dart';
+
+import 'package:dio/dio.dart';
+
 import 'media.dart';
 import 'features.dart';
 import 'account_form.dart';
@@ -179,7 +183,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     pushScreen(context, FeaturePage(entry.$1, entry.$2));
                   },
                 ),
-              const AppearanceTile(),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('تنظیمات'),
+                onTap: () {
+                  Navigator.pop(context);
+                  pushScreen(context, const SettingsPage());
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.person_outline),
                 title: const Text('حساب کاربری'),
@@ -300,7 +311,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                                 ],
                               ),
                             ),
-                            const Icon(Icons.chevron_left),
+                            const Icon(Icons.chevron_right),
                           ],
                         ),
                       ),
@@ -361,6 +372,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   }
 
   Future<void> submit() async {
+    if (busy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     final s = ref.read(sessionProvider);
     setState(() {
       busy = true;
@@ -373,11 +386,28 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         await s.login(username.text, password.text);
       }
     } catch (e) {
-      if (mounted) setState(() => error = problem(e));
+      if (mounted)
+        setState(() {
+          error =
+              s.id == null && e is DioException && e.response?.statusCode == 401
+              ? 'نام کاربری یا رمز عبور اشتباه است. دوباره تلاش کنید.'
+              : problem(e);
+        });
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  Widget failure(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        error!,
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -388,27 +418,34 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const AppearanceTile(),
-            const SizedBox(height: 16),
             if (s.id == null) ...[
-              TextField(
-                controller: username,
-                textDirection: TextDirection.ltr,
-                autofillHints: const [AutofillHints.username],
-                decoration: const InputDecoration(
-                  labelText: 'نام کاربری یا ایمیل',
+              FieldLabel(
+                'نام کاربری یا ایمیل',
+                child: TextField(
+                  controller: username,
+                  textInputAction: TextInputAction.next,
+                  textDirection: TextDirection.ltr,
+                  autofillHints: const [AutofillHints.username],
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: password,
-                obscureText: true,
-                textDirection: TextDirection.ltr,
-                autofillHints: const [AutofillHints.password],
-                onSubmitted: (_) {
-                  if (!busy) submit();
-                },
-                decoration: const InputDecoration(labelText: 'رمز عبور'),
+              FieldLabel(
+                'رمز عبور',
+                child: TextField(
+                  controller: password,
+                  obscureText: true,
+                  textDirection: TextDirection.ltr,
+                  autofillHints: const [AutofillHints.password],
+                  onSubmitted: (_) {
+                    if (!busy) submit();
+                  },
+                ),
+              ),
+              if (error != null) failure(context),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: Text(busy ? 'لطفاً صبر کنید…' : 'ورود'),
               ),
             ] else ...[
               Text(s.name!, style: Theme.of(context).textTheme.headlineMedium),
@@ -484,67 +521,18 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             if (s.id != null) ...[
               TextButton(
                 onPressed: () async {
-                  try {
-                    await firstParty(s.origin, '/account');
-                  } catch (e) {
-                    if (context.mounted) message(context, problem(e));
-                  }
+                  await pushScreen(context, const EmailSettings());
+                  if (mounted) setState(() => account = s.api.account());
                 },
                 child: const Text('تغییر و تأیید نشانی ایمیل'),
               ),
-              FutureBuilder(
-                future: account,
-                builder: (context, snap) {
-                  if (snap.data?['verified'] != false) {
-                    return const SizedBox.shrink();
-                  }
-                  return ListTile(
-                    leading: const Icon(Icons.mark_email_unread_outlined),
-                    title: const Text('درخواست پیوند تأیید ایمیل'),
-                    subtitle: Text(
-                      'برای تأیید مالکیت نشانی ${snap.requireData['email']} استفاده می‌شود.',
-                    ),
-                    onTap: () async {
-                      try {
-                        await s.api.client.post<void>('account/verification');
-                        if (context.mounted) {
-                          message(context, 'درخواست پیوند تأیید ثبت شد.');
-                        }
-                      } catch (e) {
-                        if (context.mounted) message(context, problem(e));
-                      }
-                    },
-                  );
-                },
+              if (error != null) failure(context),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: busy ? null : submit,
+                child: const Text('خروج از حساب'),
               ),
             ],
-            ListTile(
-              leading: const Icon(Icons.image_outlined),
-              title: const Text('پاک کردن تصاویر موقت جلدها'),
-              subtitle: const Text(
-                'فقط جلدهای ذخیره‌شده روی این دستگاه پاک می‌شوند. هنگام مرور دوباره دریافت می‌شوند.',
-              ),
-              onTap: () async {
-                try {
-                  await CoverCache.clear();
-                  if (context.mounted) message(context, 'تصاویر جلد پاک شدند.');
-                } catch (e) {
-                  if (context.mounted) message(context, problem(e));
-                }
-              },
-            ),
-            if (error != null) Text(error!),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: busy ? null : submit,
-              child: Text(
-                busy
-                    ? 'لطفاً صبر کنید…'
-                    : s.id == null
-                    ? 'ورود'
-                    : 'خروج از حساب',
-              ),
-            ),
           ],
         ),
       ),
