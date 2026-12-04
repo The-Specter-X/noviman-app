@@ -1,0 +1,69 @@
+name: Verify Android support against the Go server
+on:
+  push:
+    branches: [qa-phone-go-0.2.5]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-phone-go-0.2.5
+  cancel-in-progress: true
+jobs:
+  support:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack the matching private Go source
+        run: |
+          echo '9184b558d3ee1a38824a0b505a2e7765cccb8c97092eabc7caab9f0c053e8cb2  backend.tar.gz' | sha256sum -c
+          mkdir backend
+          tar xzf backend.tar.gz -C backend
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Start the disposable Go service and exercise the real Dart client
+        run: |
+          set -euo pipefail
+          cd backend
+          go build -o "$RUNNER_TEMP/noviman" ./cmd/noviman
+          "$RUNNER_TEMP/noviman" seed-demo
+          "$RUNNER_TEMP/noviman" serve > "$RUNNER_TEMP/qa-server.log" 2>&1 &
+          cd ..
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS -o /dev/null http://127.0.0.1:8000/api/v1/novels
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub tool/live_reader_test.dart
+      - name: Get the exact debug APK from the matching build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: '47387727955'
+        run: |
+          set -euo pipefail
+          for i in {1..100}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/jobs" --jq '.jobs[] | select(.name=="build") | .conclusion // ""' | head -1)
+            case "$result" in success) break ;; "") sleep 12 ;; *) exit 1 ;; esac
+          done
+          test "$result" = success
+          gh run download "$BUILD_RUN" --name noviman-usb-preview --dir "$RUNNER_TEMP/phone"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          cmdline-tools-version: '14742923'
+          log-accepted-android-sdk-licenses: false
+      - name: Enable KVM and free emulator space
+        run: |
+          sudo rm -rf -- /usr/share/dotnet "${ANDROID_HOME:?}/ndk"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 tool/device_support.py "$RUNNER_TEMP/phone/app-debug.apk"
