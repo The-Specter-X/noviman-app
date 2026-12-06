@@ -4,6 +4,7 @@ Run against a disposable seeded Go server on loopback with the USB debug preview
 import json
 import re
 import sys
+import subprocess
 import time
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -24,13 +25,23 @@ def api(path, payload=None, token=None):
 
 
 def fill(index, value):
-    adb("shell", "uiautomator", "dump", "/sdcard/window.xml")
-    tree = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
-    fields = [n for n in tree.iter("node") if n.get("class") == "android.widget.EditText"]
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=12)
+            tree = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
+        except (ElementTree.ParseError, subprocess.SubprocessError):
+            continue
+        fields = [n for n in tree.iter("node") if n.get("class") == "android.widget.EditText"]
+        if len(fields) > index:
+            break
+    else:
+        raise RuntimeError("The Android form did not expose editable field " + str(index))
     x, y, right, bottom = map(int, re.findall(r"\d+", fields[index].get("bounds")))
     adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
     adb("shell", "input", "text", value)
-    adb("shell", "input", "keyevent", "4")
+    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "4")
 
 
 def start():
@@ -50,13 +61,11 @@ if __name__ == "__main__":
     adb("install", sys.argv[1])
     start()
     click("حساب کاربری")
-    wait_for_label("نام کاربری یا ایمیل")
     fill(0, "reader")
     fill(1, PASSWORD)
     click("ورود")
     support()
     click("درخواست جدید")
-    wait_for_label("موضوع")
     fill(0, subject)
     fill(1, body)
     click("ارسال")

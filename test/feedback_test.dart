@@ -97,7 +97,7 @@ void main() {
       expect(find.text('پیگیری'), findsOneWidget);
       expect(find.text('NV-42 · باز'), findsOneWidget);
       expect(find.text('متن تیکت'), findsOneWidget);
-      await tester.pageBack();
+      await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(listReads, greaterThan(1));
       expect(find.text('NV-42 · باز'), findsOneWidget);
