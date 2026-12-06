@@ -61,7 +61,9 @@ class _FiltersState extends State<Filters> {
           if (snap.hasError) {
             return Notice(
               problem(snap.error),
-              () => setState(() => options = widget.api.get('filters')),
+              () => setState(() {
+                options = widget.api.get('filters');
+              }),
             );
           }
           if (!snap.hasData) {

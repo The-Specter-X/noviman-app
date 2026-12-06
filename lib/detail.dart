@@ -40,7 +40,9 @@ class _RestoredDetailState extends ConsumerState<RestoredDetail> {
           child: snap.hasError
               ? Notice(
                   problem(snap.error),
-                  () => setState(() => novel = load()),
+                  () => setState(() {
+                    novel = load();
+                  }),
                 )
               : const CircularProgressIndicator(),
         ),

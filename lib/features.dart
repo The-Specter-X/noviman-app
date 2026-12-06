@@ -761,7 +761,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             if (error != null) {
               return Notice(problem(error), () => load(reset: retryReset));
             }
-            if (busy || mutating) {
+            if (busy || mutating && !widget.path.startsWith('tickets')) {
               return const Center(child: CircularProgressIndicator());
             }
             if (more) {

@@ -196,8 +196,13 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
     if (state == AppLifecycleState.resumed) refresh();
   }
 
-  void refresh() =>
-      setState(() => account = ref.read(sessionProvider).api.account());
+  void refresh() {
+    final next = ref.read(sessionProvider).api.account();
+    setState(() {
+      account = next;
+    });
+  }
+
   Future<void> verify() async {
     if (sending) return;
     setState(() {

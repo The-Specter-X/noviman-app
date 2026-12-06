@@ -61,7 +61,9 @@ class _BootstrapState extends State<Bootstrap> {
             child: snapshot.hasError
                 ? Notice(
                     problem(snapshot.error),
-                    () => setState(() => loading = load()),
+                    () => setState(() {
+                      loading = load();
+                    }),
                   )
                 : const CircularProgressIndicator(),
           ),

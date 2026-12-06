@@ -456,7 +456,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   if (snap.hasError) {
                     return Notice(
                       problem(snap.error),
-                      () => setState(() => account = s.api.account()),
+                      () => setState(() {
+                        account = s.api.account();
+                      }),
                     );
                   }
                   return Padding(
@@ -523,7 +525,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               TextButton(
                 onPressed: () async {
                   await pushScreen(context, const EmailSettings());
-                  if (mounted) setState(() => account = s.api.account());
+                  if (mounted) {
+                    setState(() {
+                      account = s.api.account();
+                    });
+                  }
                 },
                 child: const Text('تغییر و تأیید نشانی ایمیل'),
               ),
