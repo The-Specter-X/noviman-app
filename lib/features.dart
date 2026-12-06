@@ -898,11 +898,12 @@ class _ComposeDialogState extends State<ComposeDialog> {
       await widget.send?.call(draft);
       if (mounted) Navigator.pop(context, draft);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = problem(e);
           sending = false;
         });
+      }
     }
   }
 

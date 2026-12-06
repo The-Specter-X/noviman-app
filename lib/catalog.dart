@@ -386,13 +386,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         await s.login(username.text, password.text);
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error =
               s.id == null && e is DioException && e.response?.statusCode == 401
               ? 'نام کاربری یا رمز عبور اشتباه است. دوباره تلاش کنید.'
               : problem(e);
         });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

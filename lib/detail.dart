@@ -103,8 +103,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     final generation = openedGeneration;
     try {
       final saved = await store.last(s.owner, n);
-      if (mounted && generation == openedGeneration)
+      if (mounted && generation == openedGeneration) {
         setState(() => last = saved);
+      }
     } catch (_) {}
     if (s.id == null) return;
     try {
@@ -404,8 +405,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       try {
         await store.recordOpen(owner, widget.novel.id, v.id, chapter.revision);
       } catch (_) {
-        if (mounted && !token.isCancelled)
+        if (mounted && !token.isCancelled) {
           message(context, 'ذخیرهٔ سابقهٔ خواندن روی دستگاه انجام نشد.');
+        }
       }
     } catch (e) {
       if (mounted && !token.isCancelled) {

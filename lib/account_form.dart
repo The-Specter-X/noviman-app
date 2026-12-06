@@ -58,12 +58,13 @@ class _AccountFormState extends ConsumerState<AccountForm> {
         Navigator.pop(context, true);
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = e is DioException && e.response?.statusCode == 403
               ? 'رمز عبور فعلی اشتباه است.'
               : problem(e);
         });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -233,15 +234,17 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
       child: FutureBuilder<Json>(
         future: account,
         builder: (context, snap) {
-          if (snap.hasError)
+          if (snap.hasError) {
             return Center(
               child: TextButton(
                 onPressed: refresh,
                 child: Text('${problem(snap.error)} · تلاش دوباره'),
               ),
             );
-          if (!snap.hasData)
+          }
+          if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
+          }
           final info = snap.requireData;
           return ListView(
             padding: const EdgeInsets.all(20),

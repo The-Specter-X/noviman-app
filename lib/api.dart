@@ -185,8 +185,9 @@ class Api {
     if (matches.length == 1) {
       final row = matches.single,
           thread = await get('tickets/${matches.single['id']}');
-      if ((thread['data'] as List).cast<Json>().firstOrNull?['body'] == body)
+      if ((thread['data'] as List).cast<Json>().firstOrNull?['body'] == body) {
         return row;
+      }
     }
     throw const ApiProblem(
       'سرور درخواست را پذیرفت اما شمارهٔ پیگیری هنوز در فهرست نیست. برای بررسی دوباره، ارسال را بزنید.',
