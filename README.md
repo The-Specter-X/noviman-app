@@ -1,6 +1,6 @@
 # نویمَن · Noviman for Android
 
-Noviman is a Persian, right-to-left Flutter reader for the [Noviman Go backend](https://github.com/The-Specter-X/noviman-go). Readers can browse novels and segmented comics, compare translations, keep bookmarks and reading progress, and participate in discussions. The website and app share the same accounts and translation entitlements. Checkout is disabled on the preview server.
+Noviman is a Flutter reader with Persian and English interfaces for the [Noviman Go backend](https://github.com/The-Specter-X/noviman-go). Readers can browse novels and segmented comics, compare translations, keep bookmarks and reading progress, and participate in discussions. The website and app share the same accounts and translation entitlements. Readers can purchase translations with existing wallet coins. External wallet top-ups are disabled on the preview server.
 
 ## Install on a phone
 

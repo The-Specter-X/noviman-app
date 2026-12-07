@@ -184,7 +184,8 @@ const _english = <String, String>{
   'مرورگر در دسترس نیست.': 'Browser unavailable.',
   'برای خرید وارد حساب شوید و سپس دوباره انتخاب کنید.':
       'Sign in and select the item again to purchase.',
-  'خرید در این سرور فعال نیست.': 'Coin top-ups are unavailable on this server.',
+  'افزایش موجودی در این سرور فعال نیست.':
+      'Coin top-ups are unavailable on this server.',
   'ادامه در مرورگر': 'Continue in browser',
   'بازگشت': 'Back',
   'باز کردن مرورگر': 'Open browser',
@@ -225,6 +226,8 @@ const _english = <String, String>{
   'موضوع و متن درخواست را وارد کنید.': 'Enter a subject and a message.',
   'متن پیام را وارد کنید.': 'Enter a message.',
   'موضوع': 'Subject',
+  'برای انجام این کار ایمیل خود را تأیید کنید.':
+      'Verify your email to do this.',
   'متن': 'Message',
   'حاوی اسپویلر': 'Contains spoilers',
   'تصویر': 'Image',

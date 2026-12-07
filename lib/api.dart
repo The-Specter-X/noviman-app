@@ -240,6 +240,12 @@ class Api {
 String problem(Object? error) {
   if (error is ApiProblem) return error.message;
   if (error is DioException) {
+    final payload = error.response?.data;
+    if (error.response?.statusCode == 403 &&
+        payload is Map &&
+        payload['message'] == 'ایمیل را تأیید کنید') {
+      return 'برای انجام این کار ایمیل خود را تأیید کنید.';
+    }
     return switch (error.response?.statusCode) {
       401 =>
         'ورود معتبر نیست. نام کاربری و رمز را بررسی کنید یا دوباره وارد شوید.',

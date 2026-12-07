@@ -72,7 +72,7 @@ Future<void> startCheckout(
     final wallet = await api.get('wallet');
     if (!context.mounted) return;
     if (wallet['mode'] == 'disabled') {
-      message(context, 'خرید در این سرور فعال نیست.');
+      message(context, 'افزایش موجودی در این سرور فعال نیست.');
       return;
     }
     final yes = await showDialog<bool>(
@@ -653,7 +653,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
           ),
         ),
         if (meta['mode'] == 'disabled')
-          Text(ui(context, 'خرید در این سرور فعال نیست.')),
+          Text(ui(context, 'افزایش موجودی در این سرور فعال نیست.')),
         for (final p in meta['packages'])
           ListTile(
             title: Text(p['name']),
