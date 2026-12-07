@@ -314,8 +314,9 @@ class LocalStore {
   }
 
   Future<void> pull(String owner, int id, Api api) async {
-    if (!owner.endsWith('/guest'))
+    if (!owner.endsWith('/guest')) {
       await _accept(owner, id, await api.position(id, null));
+    }
   }
 
   Future<void> _accept(String owner, int id, Json r, {int? expected}) async {

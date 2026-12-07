@@ -43,9 +43,10 @@ class _ReactionBarState extends State<ReactionBar> {
       );
       if (mounted && result != null) setState(() => summary = result);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(ui(context, problem(e)))));
+      }
     } finally {
       if (mounted) setState(() => saving = false);
     }

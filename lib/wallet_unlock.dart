@@ -21,16 +21,19 @@ Future<Variant?> unlockTranslation(
       context.mounted && !cancel.isCancelled && session.api == api;
   final quote = await api.get(path);
   if (!current()) return null;
-  if (quote['translation'] != item.id)
+  if (quote['translation'] != item.id) {
     throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
+  }
   var price = quote['price'] as int, balance = quote['balance'] as int;
   if (quote['owned'] == true || price == 0) return Variant.granted(item, price);
   var automatic =
       nextFrom != null && quote['auto_unlock'] == true && price == item.price;
   while (current()) {
-    if (balance < price)
+    if (balance < price) {
       throw const ApiProblem('موجودی سکه برای این ترجمه کافی نیست.');
+    }
     if (!automatic) {
+      if (!context.mounted) return null;
       final accepted = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -73,8 +76,9 @@ Future<Variant?> unlockTranslation(
       },
     )).data!;
     if (!current()) return null;
-    if (result['translation'] != item.id)
+    if (result['translation'] != item.id) {
       throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
+    }
     switch (result['state']) {
       case 'owned':
       case 'completed':

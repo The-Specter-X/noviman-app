@@ -231,6 +231,7 @@ const _english = <String, String>{
   'انتخاب تصویر': 'Choose image',
   'در حال ارسال…': 'Sending…',
   'ارسال': 'Send',
+  'در حال بررسی': 'Under review',
   'باز': 'Open',
   'بسته': 'Closed',
   'پاسخ داده شده': 'Answered',

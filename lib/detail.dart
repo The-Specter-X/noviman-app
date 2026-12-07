@@ -343,14 +343,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
           token,
           nextFrom: nextFrom,
         );
-        if (!mounted || token.isCancelled || granted == null || s.api != api)
+        if (!mounted || token.isCancelled || granted == null || s.api != api) {
           return;
+        }
         v = granted;
         final index = variants.indexWhere((old) => old.id == v.id);
-        if (index >= 0)
+        if (index >= 0) {
           setState(() {
             variants[index] = granted;
           });
+        }
       }
       final chapter = await api.read(v, token);
       if (!mounted || token.isCancelled || s.owner != owner) return;

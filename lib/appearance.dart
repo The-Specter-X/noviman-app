@@ -158,10 +158,11 @@ class LanguageTile extends ConsumerWidget {
           await ref.read(storeProvider).setLanguage(value);
           if (context.mounted) ref.invalidate(languageProvider);
         } catch (e) {
-          if (context.mounted)
+          if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text(ui(context, 'ذخیرهٔ زبان انجام نشد.'))),
             );
+          }
         }
       },
     );

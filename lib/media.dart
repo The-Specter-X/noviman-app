@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' as ui;
+import 'dart:ui' as graphics;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -59,9 +59,11 @@ class ComicSession extends ChangeNotifier {
 
   Future<void> validateFirst(int index) async {
     final panel = chapter.segments[index];
-    final buffer = await ui.ImmutableBuffer.fromFilePath(received[index]!.path);
+    final buffer = await graphics.ImmutableBuffer.fromFilePath(
+      received[index]!.path,
+    );
     try {
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final descriptor = await graphics.ImageDescriptor.encoded(buffer);
       try {
         if (descriptor.width != panel.width ||
             descriptor.height != panel.height) {

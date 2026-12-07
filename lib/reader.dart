@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import 'api.dart';
-import 'catalog.dart';
 import 'local_store.dart';
 import 'reader_controls.dart';
 

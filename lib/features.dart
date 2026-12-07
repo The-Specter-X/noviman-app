@@ -419,8 +419,9 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
         title: 'انتشار اطلاعیهٔ گروه',
         send: (draft) async {
           final content = (draft.subject, draft.body);
-          if (previous != null && previous != content)
+          if (previous != null && previous != content) {
             operation = operationId();
+          }
           previous = content;
           await api.client.post<Json>(
             widget.path,
