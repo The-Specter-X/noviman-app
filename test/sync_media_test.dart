@@ -34,7 +34,7 @@ class PositionApi extends Api {
 }
 
 void main() {
-  test('pending changes survive reopening, preserve a newer edit during upload, and respect sync opt-out', () async {
+  test('pending changes survive reopening, preserve a newer edit during upload, and automatically sync only the signed-in account', () async {
     sqfliteFfiInit();
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
@@ -58,11 +58,15 @@ void main() {
     expect(api.sent.last['base'], 1);
     expect(api.sent.last['offset'], 32);
     expect(api.sent.last['furthest'], 80);
-    await store.enable(alice, false);
+
     await store.save(alice, 42, const Mark(1, 21, 30, false, fraction: .3));
     await store.flush(alice, api);
-    await store.pull(alice, 42, api);
-    expect(api.sent, hasLength(2));
+    expect(api.sent, hasLength(3));
+    const guest = 'https://test.invalid/guest';
+    await store.save(guest, 42, const Mark(1, 10, 10, false));
+    await store.flush(guest, api);
+    await store.pull(guest, 42, api);
+    expect(api.sent, hasLength(3));
     expect((await store.read(alice, 42))?.offset, 21);
     final bookApi = Api(api.origin);
     addTearDown(bookApi.close);

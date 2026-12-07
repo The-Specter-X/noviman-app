@@ -1,3 +1,5 @@
+import 'ui_text.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -12,7 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'api.dart';
 import 'local_store.dart';
 import 'reader_controls.dart';
-import 'catalog.dart' show fa, Notice;
+import 'catalog.dart' show Notice;
 
 class ComicSession extends ChangeNotifier {
   ComicSession._(this.api, this.chapter, this.directory);
@@ -162,6 +164,7 @@ class ComicReader extends StatefulWidget {
     required this.mark,
     required this.store,
     required this.owner,
+    this.nextLocked = false,
     required this.exit,
     this.next,
     this.previous,
@@ -172,6 +175,7 @@ class ComicReader extends StatefulWidget {
   final LocalStore store;
   final String owner;
   final VoidCallback exit;
+  final bool nextLocked;
   final VoidCallback? next, previous, onComments;
   @override
   State<ComicReader> createState() => _ComicReaderState();
@@ -238,7 +242,7 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
       body: SafeArea(
         child: Column(
           children: [
-            if (saveError) const Text('ذخیرهٔ موقعیت انجام نشد.'),
+            if (saveError) Text(ui(context, 'ذخیرهٔ موقعیت انجام نشد.')),
             Expanded(
               child: ListenableBuilder(
                 listenable: session,
@@ -272,14 +276,22 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
                             .ceil(),
                       ),
                       retry: () => session.retry(i),
-                      label: 'تصویر ${fa(i + 1)}',
+                      label: ui(context, 'تصویر {0}', [
+                        uiNumber(context, i + 1),
+                      ]),
                     );
                   },
                 ),
               ),
             ),
-            Text('${fa(page + 1)} از ${fa(c.segments.length)}'),
+            Text(
+              ui(context, '{0} از {1}', [
+                uiNumber(context, page + 1),
+                uiNumber(context, c.segments.length),
+              ]),
+            ),
             ReaderControls(
+              nextLocked: widget.nextLocked,
               previous: widget.previous,
               next: widget.next,
               comments: widget.onComments,

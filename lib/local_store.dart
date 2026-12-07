@@ -30,7 +30,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 6,
+      version: 7,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -42,6 +42,7 @@ class LocalStore {
         await addParagraphs(db);
         await createAppearance(db);
         await addOpenTime(db);
+        await accountSyncAndLanguage(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -54,6 +55,7 @@ class LocalStore {
         if (oldVersion < 4) await addParagraphs(db);
         if (oldVersion < 5) await createAppearance(db);
         if (oldVersion < 6) await addOpenTime(db);
+        if (oldVersion < 7) await accountSyncAndLanguage(db);
       },
     ),
   );
@@ -70,6 +72,25 @@ class LocalStore {
     await (await _database).insert('appearance', {
       'id': 1,
       'palette': name,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  static Future<void> accountSyncAndLanguage(Database db) async {
+    await db.execute(
+      "CREATE TABLE app_locale (id INTEGER PRIMARY KEY CHECK(id=1), language TEXT NOT NULL CHECK(language IN ('fa','en')))",
+    );
+    // Formerly private checkpoints stay local until the reader opens that translation again.
+    await db.execute('DROP TABLE IF EXISTS sync_options');
+  }
+
+  Future<String> language() async =>
+      (await (await _database).query('app_locale')).firstOrNull?['language']
+          as String? ??
+      'fa';
+  Future<void> setLanguage(String language) async {
+    await (await _database).insert('app_locale', {
+      'id': 1,
+      'language': language,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
@@ -172,7 +193,7 @@ class LocalStore {
           values,
         );
       }
-      if (!owner.endsWith('/guest') && await _enabled(txn, owner)) {
+      if (!owner.endsWith('/guest')) {
         await txn.rawUpdate(
           'UPDATE marks SET dirty=1, seq=seq+1 WHERE owner=? AND translation=?',
           [owner, translation],
@@ -195,7 +216,7 @@ class LocalStore {
         'INSERT OR IGNORE INTO marks(owner,translation,revision,offset,furthest,complete) VALUES(?,?,?,0,0,1)',
         [owner, translation, revision],
       );
-      final sync = !owner.endsWith('/guest') && await _enabled(txn, owner);
+      final sync = !owner.endsWith('/guest');
       await txn.rawUpdate(
         'UPDATE marks SET complete=1, opened_ms=?, dirty=max(dirty,?), seq=seq+1 WHERE owner=? AND translation=?',
         [ms, sync ? 1 : 0, owner, translation],
@@ -216,28 +237,6 @@ class LocalStore {
             whereArgs: [owner, novel],
           )).firstOrNull?['translation']
           as int?;
-  Future<bool> _enabled(DatabaseExecutor db, String owner) async =>
-      (await db.query(
-        'sync_options',
-        where: 'owner=?',
-        whereArgs: [owner],
-      )).firstOrNull?['enabled'] !=
-      0;
-  Future<bool> enabled(String owner) async => _enabled(await _database, owner);
-  Future<void> enable(String owner, bool value) async {
-    await (await _database).transaction((t) async {
-      await t.insert('sync_options', {
-        'owner': owner,
-        'enabled': value ? 1 : 0,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
-      if (!value) {
-        await t.rawUpdate('UPDATE marks SET dirty=0,seq=seq+1 WHERE owner=?', [
-          owner,
-        ]);
-      }
-    });
-  }
-
   Future<Map<String, Object?>?> bookmark(String owner, int novel) async =>
       (await (await _database).query(
         'bookmarks',
@@ -271,6 +270,7 @@ class LocalStore {
   }
 
   Future<void> flush(String owner, Api api) async {
+    if (owner.endsWith('/guest')) return;
     final db = await _database;
     final queued = await db.query(
       'bookmarks',
@@ -293,7 +293,6 @@ class LocalStore {
       whereArgs: [owner],
     );
     for (final m in marks) {
-      if (!await enabled(owner)) return;
       final result = await api.position(m['translation'] as int, {
         'base': m['base'],
         if ((m['opened_ms'] as int) > 0) 'opened_ms': m['opened_ms'],
@@ -315,15 +314,13 @@ class LocalStore {
   }
 
   Future<void> pull(String owner, int id, Api api) async {
-    if (await enabled(owner)) {
+    if (!owner.endsWith('/guest'))
       await _accept(owner, id, await api.position(id, null));
-    }
   }
 
   Future<void> _accept(String owner, int id, Json r, {int? expected}) async {
     final db = await _database;
     await db.transaction((t) async {
-      if (!await _enabled(t, owner)) return;
       final old = (await t.query(
         'marks',
         where: 'owner=? AND translation=?',

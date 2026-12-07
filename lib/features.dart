@@ -10,13 +10,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'field_label.dart';
-import 'catalog.dart' show Cover, fa, Notice;
+import 'catalog.dart' show Cover, Notice;
 import 'session.dart';
+import 'reactions.dart';
+import 'ui_text.dart';
 
 Future<void> pushScreen(BuildContext context, Widget screen) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => screen));
 void message(BuildContext context, String text) =>
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(ui(context, text))));
 String stateLabel(Object? s) =>
     const {
       'completed': 'انجام شد',
@@ -75,18 +78,21 @@ Future<void> startCheckout(
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('ادامه در مرورگر'),
+        title: Text(ui(context, 'ادامه در مرورگر')),
         content: Text(
-          '$label\nموجودی شما · ${fa(wallet['balance'])} سکه\nپرداخت نهایی است.',
+          ui(context, '{0}\nموجودی شما · {1} سکه\nپرداخت نهایی است.', [
+            label,
+            uiNumber(context, wallet['balance']),
+          ]),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('بازگشت'),
+            child: Text(ui(context, 'بازگشت')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('باز کردن مرورگر'),
+            child: Text(ui(context, 'باز کردن مرورگر')),
           ),
         ],
       ),
@@ -108,7 +114,12 @@ Future<void> startCheckout(
     try {
       final order = await api.get('orders/$id');
       if (context.mounted) {
-        message(context, 'وضعیت سفارش · ${stateLabel(order['state'])}');
+        message(
+          context,
+          ui(context, 'وضعیت سفارش · {0}', [
+            ui(context, stateLabel(order['state'])),
+          ]),
+        );
       }
     } catch (_) {
       if (context.mounted) message(context, problem(e));
@@ -371,19 +382,122 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     });
   }
 
+  bool get groupPosts => widget.path.endsWith('/posts');
+
+  ReactionBar reactionBar(Json item, Map emoji, String type, int target) =>
+      ReactionBar(
+        key: ValueKey((session.owner, type, target)),
+        emoji: emoji,
+        summary: item,
+        onChange: (key) async {
+          if (session.id == null) {
+            message(context, 'برای ادامه وارد حساب شوید.');
+            return null;
+          }
+          return (await session.api.client.put<Json>(
+            'reactions',
+            data: {
+              'type': type,
+              'target': target,
+              'emoji': key,
+              'translation_id': ?widget.translation,
+            },
+          )).data!;
+        },
+      );
+
+  Future<void> writeGroupPost() async {
+    final api = session.api;
+    var operation = operationId();
+    (String, String)? previous;
+    final sent = await showDialog<ComposeResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ComposeDialog(
+        subject: true,
+        attachment: false,
+        title: 'انتشار اطلاعیهٔ گروه',
+        send: (draft) async {
+          final content = (draft.subject, draft.body);
+          if (previous != null && previous != content)
+            operation = operationId();
+          previous = content;
+          await api.client.post<Json>(
+            widget.path,
+            data: {
+              'title': draft.subject,
+              'body': draft.body,
+              'operation': operation,
+            },
+          );
+        },
+      ),
+    );
+    if (sent != null && mounted && session.api == api) await load(reset: true);
+  }
+
+  void openNotice(Json notice) {
+    if (notice['group_id'] case final int id) {
+      pushScreen(
+        context,
+        FeaturePage(
+          'اطلاعیه‌های گروه',
+          'groups/$id/posts',
+          query: {if (notice['post_id'] != null) 'post': notice['post_id']},
+        ),
+      );
+    } else if (notice['novel_id'] case final int id) {
+      context.push('/novels/$id');
+    }
+  }
+
   Widget row(Json r) {
+    if (groupPosts) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                meta['group']['name'],
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              Text(r['title'], style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 6),
+              SelectableText(r['body']),
+              const SizedBox(height: 8),
+              Text(
+                r['created_at'],
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+              const SizedBox(height: 12),
+              reactionBar(r, meta['emoji'] as Map, 'post', r['id'] as int),
+            ],
+          ),
+        ),
+      );
+    }
     if (r['novel'] case final Json book) {
       final n = Novel.from(book);
       return ListTile(
         leading: SizedBox(width: 40, height: 56, child: Cover(n.cover)),
         title: Text(n.title),
-        subtitle: Text('فصل ${fa(r['number'])} · ${r['group']}'),
+        subtitle: Text(
+          ui(context, 'فصل {0} · {1}', [
+            uiNumber(context, r['number']),
+            r['group'],
+          ]),
+        ),
         trailing: Text(
-          widget.path == 'owned'
-              ? 'خریداری‌شده'
-              : r['price'] == 0
-              ? 'رایگان'
-              : '${fa(r['price'])} سکه',
+          ui(
+            context,
+            widget.path == 'owned'
+                ? 'خریداری‌شده'
+                : r['price'] == 0
+                ? 'رایگان'
+                : ui(context, '{0} سکه', [uiNumber(context, r['price'])]),
+          ),
         ),
         onTap: () => context.push('/novels/${n.id}', extra: n),
       );
@@ -429,15 +543,18 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
               ? Icons.remove_circle_outline
               : Icons.add_circle_outline,
         ),
-        title: Text('${fa(r['coins'])} سکه'),
+        title: Text(ui(context, '{0} سکه', [uiNumber(context, r['coins'])])),
         subtitle: Text(r['description']),
       );
     }
     if (widget.path == 'inbox') {
       return ListTile(
         title: Text(r['title']),
+        onTap: r['group_id'] != null || r['novel_id'] != null
+            ? () => openNotice(r)
+            : null,
         trailing: IconButton(
-          tooltip: 'خواندم',
+          tooltip: ui(context, 'خواندم'),
           icon: const Icon(Icons.done),
           onPressed: () => post('inbox/${r['id']}', {}),
         ),
@@ -446,7 +563,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     if (widget.path == 'tickets') {
       return ListTile(
         title: Text(r['subject']),
-        subtitle: Text("${r['reference']} · ${r['status']}"),
+        subtitle: Text("${r['reference']} · ${ui(context, r['status'])}"),
         onTap: () => openTicket(r),
       );
     }
@@ -465,7 +582,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             if (hidden)
               TextButton(
                 onPressed: () => setState(() => revealed.add(id)),
-                child: const Text('نمایش اسپویلر'),
+                child: Text(ui(context, 'نمایش اسپویلر')),
               )
             else ...[
               Text(r['body']),
@@ -481,12 +598,12 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                 TextButton.icon(
                   onPressed: () => post('comments/$id/vote', {'value': 1}),
                   icon: const Icon(Icons.thumb_up_outlined),
-                  label: Text(fa(r['likes'])),
+                  label: Text(uiNumber(context, r['likes'])),
                 ),
                 TextButton.icon(
                   onPressed: () => post('comments/$id/vote', {'value': -1}),
                   icon: const Icon(Icons.thumb_down_outlined),
-                  label: Text(fa(r['dislikes'])),
+                  label: Text(uiNumber(context, r['dislikes'])),
                 ),
                 if (widget.parent == null)
                   TextButton(
@@ -500,10 +617,14 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                         parent: id,
                       ),
                     ),
-                    child: Text('پاسخ‌ها · ${fa(r['replies'])}'),
+                    child: Text(
+                      ui(context, 'پاسخ‌ها · {0}', [
+                        uiNumber(context, r['replies']),
+                      ]),
+                    ),
                   ),
                 IconButton(
-                  tooltip: 'گزارش',
+                  tooltip: ui(context, 'گزارش'),
                   onPressed: () => compose(report: id),
                   icon: const Icon(Icons.flag_outlined),
                 ),
@@ -519,24 +640,28 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     if (wallet && meta.isNotEmpty) {
       return [
         Text(
-          'موجودی · ${fa(meta['balance'])} سکه',
+          ui(context, 'موجودی · {0} سکه', [uiNumber(context, meta['balance'])]),
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         ListTile(
           leading: const Icon(Icons.collections_bookmark_outlined),
-          title: const Text('ترجمه‌های خریداری‌شده'),
+          title: Text(ui(context, 'ترجمه‌های خریداری‌شده')),
           onTap: () => pushScreen(
             context,
             const FeaturePage('ترجمه‌های خریداری‌شده', 'owned'),
           ),
         ),
         if (meta['mode'] == 'disabled')
-          const Text('خرید در این سرور فعال نیست.'),
+          Text(ui(context, 'خرید در این سرور فعال نیست.')),
         for (final p in meta['packages'])
           ListTile(
             title: Text(p['name']),
-            subtitle: Text('${fa(p['coins'])} سکه'),
-            trailing: p['rials'] > 0 ? Text('${fa(p['rials'])} ریال') : null,
+            subtitle: Text(
+              ui(context, '{0} سکه', [uiNumber(context, p['coins'])]),
+            ),
+            trailing: p['rials'] > 0
+                ? Text(ui(context, '{0} ریال', [uiNumber(context, p['rials'])]))
+                : null,
             onTap: meta['mode'] == 'disabled' || p['rials'] == 0
                 ? null
                 : () => act(
@@ -545,19 +670,39 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                       session,
                       'topup',
                       p['id'],
-                      '${p['name']} · ${fa(p['rials'])} ریال',
+                      ui(context, '{0} · {1} ریال', [
+                        p['name'],
+                        uiNumber(context, p['rials']),
+                      ]),
                     ),
                   ),
           ),
         if ((meta['orders'] as List).isNotEmpty) const Divider(),
         for (final o in meta['orders'])
           ListTile(
-            title: Text(o['kind'] == 'topup' ? 'افزایش موجودی' : 'خرید ترجمه'),
-            subtitle: Text(stateLabel(o['state'])),
-            trailing: Text('${fa(o['coins'])} سکه'),
+            title: Text(
+              ui(
+                context,
+                o['kind'] == 'topup' ? 'افزایش موجودی' : 'خرید ترجمه',
+              ),
+            ),
+            subtitle: Text(ui(context, stateLabel(o['state']))),
+            trailing: Text(
+              ui(context, '{0} سکه', [uiNumber(context, o['coins'])]),
+            ),
           ),
         const Divider(),
-        const Text('گردش حساب'),
+        Text(ui(context, 'گردش حساب')),
+      ];
+    }
+    if (groupPosts) {
+      return [
+        if (meta['can_publish'] == true && !query.containsKey('post'))
+          OutlinedButton.icon(
+            onPressed: writeGroupPost,
+            icon: const Icon(Icons.edit_outlined),
+            label: Text(ui(context, 'انتشار اطلاعیهٔ گروه')),
+          ),
       ];
     }
     if (widget.group != null && meta.isNotEmpty) {
@@ -594,9 +739,12 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                       );
                     }),
                     child: Text(
-                      meta['following'] == true
-                          ? 'لغو دنبال‌کردن'
-                          : 'دنبال کردن',
+                      ui(
+                        context,
+                        meta['following'] == true
+                            ? 'لغو دنبال‌کردن'
+                            : 'دنبال کردن',
+                      ),
                     ),
                   ),
                 ),
@@ -604,7 +752,19 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             ),
           ),
         ),
-        Text('آثار گروه', style: Theme.of(context).textTheme.titleMedium),
+        OutlinedButton.icon(
+          onPressed: () => pushScreen(
+            context,
+            FeaturePage('اطلاعیه‌های گروه', 'groups/${widget.group}/posts'),
+          ),
+          icon: const Icon(Icons.campaign_outlined),
+          label: Text(ui(context, 'اطلاعیه‌های گروه')),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          ui(context, 'آثار گروه'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
       ];
     }
@@ -622,7 +782,10 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                     'alphabet': 'الفبا',
                   }.entries
                   .map(
-                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    (e) => DropdownMenuItem(
+                      value: e.key,
+                      child: Text(ui(context, e.value)),
+                    ),
                   )
                   .toList(),
           onChanged: (v) {
@@ -641,7 +804,9 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             children: [
               for (final t in ['comments', 'reviews'])
                 ChoiceChip(
-                  label: Text(t == 'reviews' ? 'نقدها' : 'دیدگاه‌ها'),
+                  label: Text(
+                    ui(context, t == 'reviews' ? 'نقدها' : 'دیدگاه‌ها'),
+                  ),
                   selected: (query['tab'] ?? 'comments') == t,
                   onSelected: (_) {
                     query['tab'] = t;
@@ -651,22 +816,11 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             ],
           ),
         if (meta['emoji'] case final Map emoji)
-          Wrap(
-            children: [
-              for (final e in emoji.entries)
-                TextButton(
-                  onPressed: () => post('reactions', {
-                    'type': meta['type'],
-                    'target': meta['target'],
-                    if (widget.translation != null)
-                      'translation_id': widget.translation,
-                    'emoji': e.key,
-                  }),
-                  child: Text(
-                    '${e.value} ${fa(meta['reactions'] is Map ? meta['reactions'][e.key] ?? 0 : 0)}',
-                  ),
-                ),
-            ],
+          reactionBar(
+            meta,
+            emoji,
+            meta['type'] as String,
+            meta['target'] as int,
           ),
         Wrap(
           children: [
@@ -677,25 +831,31 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
               ),
               icon: const Icon(Icons.edit_outlined),
               label: Text(
-                widget.parent != null
-                    ? 'نوشتن پاسخ'
-                    : query['tab'] == 'reviews'
-                    ? 'نوشتن نقد'
-                    : 'نوشتن دیدگاه',
+                ui(
+                  context,
+                  widget.parent != null
+                      ? 'نوشتن پاسخ'
+                      : query['tab'] == 'reviews'
+                      ? 'نوشتن نقد'
+                      : 'نوشتن دیدگاه',
+                ),
               ),
             ),
             if (widget.parent == null && widget.translation == null)
               PopupMenuButton<int>(
-                tooltip: 'ثبت امتیاز',
+                tooltip: ui(context, 'ثبت امتیاز'),
                 onSelected: (v) =>
                     post('novels/${widget.novel}/rating', {'score': v}),
                 itemBuilder: (_) => List.generate(
                   10,
-                  (i) => PopupMenuItem(value: i + 1, child: Text(fa(i + 1))),
+                  (i) => PopupMenuItem(
+                    value: i + 1,
+                    child: Text(uiNumber(context, i + 1)),
+                  ),
                 ),
-                child: const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('ثبت امتیاز'),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(ui(context, 'ثبت امتیاز')),
                 ),
               ),
           ],
@@ -709,13 +869,15 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: SelectableText(
-              "${ticket['reference']} · ${ticket['status']}",
+              "${ticket['reference']} · ${ui(context, ticket['status'])}",
             ),
           ),
         OutlinedButton.icon(
           onPressed: mutating || busy ? null : writeTicket,
           icon: const Icon(Icons.edit),
-          label: Text(widget.ticket == null ? 'درخواست جدید' : 'پاسخ'),
+          label: Text(
+            ui(context, widget.ticket == null ? 'درخواست جدید' : 'پاسخ'),
+          ),
         ),
       ];
     }
@@ -723,7 +885,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       return [
         TextButton(
           onPressed: () => post('inbox/all', {}),
-          child: const Text('همه را خواندم'),
+          child: Text(ui(context, 'همه را خواندم')),
         ),
       ];
     }
@@ -733,10 +895,14 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(widget.title),
+      title: Text(
+        widget.group != null || widget.ticket != null
+            ? widget.title
+            : ui(context, widget.title),
+      ),
       actions: [
         IconButton(
-          tooltip: 'به‌روزرسانی',
+          tooltip: ui(context, 'به‌روزرسانی'),
           onPressed: () => load(reset: true),
           icon: const Icon(Icons.refresh),
         ),
@@ -765,13 +931,16 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
               return const Center(child: CircularProgressIndicator());
             }
             if (more) {
-              return TextButton(onPressed: load, child: const Text('بیشتر'));
+              return TextButton(
+                onPressed: load,
+                child: Text(ui(context, 'بیشتر')),
+              );
             }
             return rows.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
                     child: Text(
-                      'هنوز موردی ثبت نشده است.',
+                      ui(context, 'هنوز موردی ثبت نشده است.'),
                       textAlign: TextAlign.center,
                     ),
                   )
@@ -918,7 +1087,7 @@ class _ComposeDialogState extends State<ComposeDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !sending,
     child: AlertDialog(
-      title: Text(widget.title),
+      title: Text(ui(context, widget.title)),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -945,7 +1114,7 @@ class _ComposeDialogState extends State<ComposeDialog> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  error!,
+                  ui(context, error!),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
@@ -953,14 +1122,14 @@ class _ComposeDialogState extends State<ComposeDialog> {
               CheckboxListTile(
                 value: spoiler,
                 onChanged: (v) => setState(() => spoiler = v ?? false),
-                title: const Text('حاوی اسپویلر'),
+                title: Text(ui(context, 'حاوی اسپویلر')),
               ),
               TextButton.icon(
                 onPressed: () async {
                   final picked = await openFile(
                     acceptedTypeGroups: [
-                      const XTypeGroup(
-                        label: 'تصویر',
+                      XTypeGroup(
+                        label: ui(context, 'تصویر'),
                         mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
                       ),
                     ],
@@ -968,7 +1137,7 @@ class _ComposeDialogState extends State<ComposeDialog> {
                   if (mounted && picked != null) setState(() => file = picked);
                 },
                 icon: const Icon(Icons.attachment),
-                label: Text(file?.name ?? 'انتخاب تصویر'),
+                label: Text(file?.name ?? ui(context, 'انتخاب تصویر')),
               ),
             ],
           ],
@@ -977,11 +1146,11 @@ class _ComposeDialogState extends State<ComposeDialog> {
       actions: [
         TextButton(
           onPressed: sending ? null : () => Navigator.pop(context),
-          child: const Text('بازگشت'),
+          child: Text(ui(context, 'بازگشت')),
         ),
         FilledButton(
           onPressed: sending ? null : submit,
-          child: Text(sending ? 'در حال ارسال…' : 'ارسال'),
+          child: Text(ui(context, sending ? 'در حال ارسال…' : 'ارسال')),
         ),
       ],
     ),

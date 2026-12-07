@@ -48,6 +48,14 @@ class Variant {
       price = data['price'] as int,
       owned = data['owned'] as bool,
       opened = data['read'] == true;
+  Variant.granted(Variant other, this.price)
+    : id = other.id,
+      number = other.number,
+      groupId = other.groupId,
+      group = other.group,
+      title = other.title,
+      opened = other.opened,
+      owned = true;
   final int id, number, groupId, price;
   final String group, title;
   final bool owned, opened;
@@ -67,7 +75,15 @@ class Panel {
 }
 
 class Chapter {
-  Chapter(this.variant, this.revision, this.body, {this.segments = const []});
+  Chapter(
+    this.variant,
+    this.revision,
+    this.body, {
+    this.segments = const [],
+    this.before,
+    this.after,
+  });
+  final List<Variant>? before, after;
   final List<Panel> segments;
   final Variant variant;
   final int revision;
@@ -130,7 +146,7 @@ class Api {
     final json = await _json(
       'translations/${variant.id}/content',
       cancel: cancel,
-      query: {'format': 'segments'},
+      query: {'format': 'segments', 'navigation': '1'},
     );
     if (json['id'] != variant.id) {
       throw const ApiProblem('نسخهٔ فصل تغییر کرده است.');
@@ -143,6 +159,14 @@ class Api {
       json['revision'] as int,
       segments.isEmpty ? json['body'] as String : '',
       segments: segments,
+      before: (json['neighbors']?['before'] as List?)
+          ?.cast<Json>()
+          .map(Variant.from)
+          .toList(),
+      after: (json['neighbors']?['after'] as List?)
+          ?.cast<Json>()
+          .map(Variant.from)
+          .toList(),
     );
   }
 

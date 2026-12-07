@@ -1,3 +1,5 @@
+import 'ui_text.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -18,12 +20,6 @@ import 'dart:typed_data';
 
 import 'session.dart';
 
-String fa(int number) => number
-    .toString()
-    .split('')
-    .map((c) => c == '-' ? '−' : '۰۱۲۳۴۵۶۷۸۹'[int.parse(c)])
-    .join();
-
 class Notice extends StatelessWidget {
   const Notice(this.message, this.retry, {super.key});
   final String message;
@@ -34,12 +30,12 @@ class Notice extends StatelessWidget {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(message, textAlign: TextAlign.center),
+        Text(ui(context, message), textAlign: TextAlign.center),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: retry,
           icon: const Icon(Icons.refresh),
-          label: const Text('تلاش دوباره'),
+          label: Text(ui(context, 'تلاش دوباره')),
         ),
       ],
     ),
@@ -162,7 +158,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
           child: ListView(
             children: [
               ListTile(
-                title: Text('نویمَن', style: theme.textTheme.headlineSmall),
+                title: Text(
+                  ui(context, 'نویمَن'),
+                  style: theme.textTheme.headlineSmall,
+                ),
               ),
               for (final entry in [
                 ('انتشارهای تازه', 'releases', Icons.new_releases_outlined),
@@ -177,7 +176,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
               ])
                 ListTile(
                   leading: Icon(entry.$3),
-                  title: Text(entry.$1),
+                  title: Text(ui(context, entry.$1)),
                   onTap: () {
                     Navigator.pop(context);
                     pushScreen(context, FeaturePage(entry.$1, entry.$2));
@@ -185,7 +184,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined),
-                title: const Text('تنظیمات'),
+                title: Text(ui(context, 'تنظیمات')),
                 onTap: () {
                   Navigator.pop(context);
                   pushScreen(context, const SettingsPage());
@@ -193,7 +192,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.person_outline),
-                title: const Text('حساب کاربری'),
+                title: Text(ui(context, 'حساب کاربری')),
                 onTap: () {
                   Navigator.pop(context);
                   context.push('/account');
@@ -204,10 +203,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         ),
       ),
       appBar: AppBar(
-        title: const Text('نویمَن'),
+        title: Text(ui(context, 'نویمَن')),
         actions: [
           IconButton(
-            tooltip: 'فیلتر و ترتیب',
+            tooltip: ui(context, 'فیلتر و ترتیب'),
             icon: Icon(filters.isEmpty ? Icons.tune : Icons.filter_alt),
             onPressed: () async {
               final result = await Navigator.of(context).push<Json>(
@@ -223,7 +222,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             },
           ),
           IconButton(
-            tooltip: 'حساب کاربری',
+            tooltip: ui(context, 'حساب کاربری'),
             onPressed: () => context.push('/account'),
             icon: const Icon(Icons.account_circle_outlined),
           ),
@@ -244,15 +243,15 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => load(reset: true),
                     decoration: InputDecoration(
-                      hintText: 'جست‌وجوی رمان یا نویسنده',
+                      hintText: ui(context, 'جست‌وجوی رمان یا نویسنده'),
                       counterText: '',
                       prefixIcon: IconButton(
-                        tooltip: 'جست‌وجو',
+                        tooltip: ui(context, 'جست‌وجو'),
                         icon: const Icon(Icons.search),
                         onPressed: () => load(reset: true),
                       ),
                       suffixIcon: IconButton(
-                        tooltip: 'پاک کردن جست‌وجو',
+                        tooltip: ui(context, 'پاک کردن جست‌وجو'),
                         icon: const Icon(Icons.clear),
                         onPressed: () {
                           search.clear();
@@ -270,7 +269,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                 ),
                 sliver: SliverToBoxAdapter(
                   child: Text(
-                    query.isEmpty ? 'تازه‌های رمان' : 'نتایج جست‌وجو',
+                    ui(
+                      context,
+                      query.isEmpty ? 'تازه‌های رمان' : 'نتایج جست‌وجو',
+                    ),
                     style: theme.textTheme.headlineSmall,
                   ),
                 ),
@@ -305,7 +307,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                                   Text(n.author),
                                   const SizedBox(height: 8),
                                   Text(
-                                    '${fa(n.chapters)} فصل',
+                                    ui(context, '{0} فصل', [
+                                      uiNumber(context, n.chapters),
+                                    ]),
                                     style: theme.textTheme.labelMedium,
                                   ),
                                 ],
@@ -330,10 +334,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                         : more
                         ? OutlinedButton(
                             onPressed: load,
-                            child: const Text('رمان‌های بیشتر'),
+                            child: Text(ui(context, 'رمان‌های بیشتر')),
                           )
                         : novels.isEmpty
-                        ? const Text('رمانی پیدا نشد.')
+                        ? Text(ui(context, 'رمانی پیدا نشد.'))
                         : const SizedBox.shrink(),
                   ),
                 ),
@@ -404,7 +408,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     child: Semantics(
       liveRegion: true,
       child: Text(
-        error!,
+        ui(context, error!),
         style: TextStyle(color: Theme.of(context).colorScheme.error),
       ),
     ),
@@ -414,7 +418,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Widget build(BuildContext context) {
     final s = ref.read(sessionProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('حساب کاربری')),
+      appBar: AppBar(title: Text(ui(context, 'حساب کاربری'))),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -446,7 +450,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: busy ? null : submit,
-                child: Text(busy ? 'لطفاً صبر کنید…' : 'ورود'),
+                child: Text(ui(context, busy ? 'لطفاً صبر کنید…' : 'ورود')),
               ),
             ] else ...[
               Text(s.name!, style: Theme.of(context).textTheme.headlineMedium),
@@ -464,9 +468,17 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Text(
-                      snap.hasData
-                          ? 'موجودی کیف پول · ${fa(snap.requireData['balance'] as int)} سکه'
-                          : 'دریافت موجودی…',
+                      ui(
+                        context,
+                        snap.hasData
+                            ? ui(context, 'موجودی کیف پول · {0} سکه', [
+                                uiNumber(
+                                  context,
+                                  snap.requireData['balance'] as int,
+                                ),
+                              ])
+                            : 'دریافت موجودی…',
+                      ),
                     ),
                   );
                 },
@@ -474,25 +486,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             ],
             if (s.id != null) ...[
               ListTile(
-                title: const Text('کیف پول و تاریخچه'),
+                title: Text(ui(context, 'کیف پول و تاریخچه')),
                 onTap: () =>
                     pushScreen(context, const FeaturePage('کیف پول', 'wallet')),
-              ),
-              FutureBuilder(
-                future: ref.read(storeProvider).enabled(s.owner),
-                builder: (context, snap) => SwitchListTile(
-                  title: const Text('همگام‌سازی موقعیت خواندن'),
-                  subtitle: const Text(
-                    'فصل خوانده‌شده و جای متن را در حساب شما ذخیره می‌کند تا روی دستگاه دیگری ادامه دهید. با خاموش کردن، پیشرفت جدید فقط روی همین دستگاه ذخیره می‌شود.',
-                  ),
-                  value: snap.data ?? false,
-                  onChanged: !snap.hasData
-                      ? null
-                      : (v) async {
-                          await ref.read(storeProvider).enable(s.owner, v);
-                          if (mounted) setState(() {});
-                        },
-                ),
               ),
             ],
             for (final option
@@ -519,7 +515,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     });
                   }
                 },
-                child: Text(option.$1),
+                child: Text(ui(context, option.$1)),
               ),
             if (s.id != null) ...[
               TextButton(
@@ -531,13 +527,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     });
                   }
                 },
-                child: const Text('تغییر و تأیید نشانی ایمیل'),
+                child: Text(ui(context, 'تغییر و تأیید نشانی ایمیل')),
               ),
               if (error != null) failure(context),
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: busy ? null : submit,
-                child: const Text('خروج از حساب'),
+                child: Text(ui(context, 'خروج از حساب')),
               ),
             ],
           ],

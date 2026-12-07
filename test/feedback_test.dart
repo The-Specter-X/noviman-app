@@ -201,6 +201,9 @@ void main() {
             final palette =
                 ref.watch(paletteProvider).value ?? ReaderPalette.dark;
             return MaterialApp(
+              locale: const Locale('fa'),
+              supportedLocales: const [Locale('fa')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               theme: readerTheme(palette),
               home: const Scaffold(body: AppearanceTile()),
             );
@@ -257,7 +260,13 @@ void main() {
       await tester.pumpWidget(app(Filters(api, {})));
       await tester.pumpAndSettle();
       final fields = find.byWidgetPredicate(
-        (w) => w is DropdownButtonFormField<String>,
+        (w) =>
+            w is InkWell &&
+            [
+              'filter-sort',
+              'filter-group',
+              'filter-status',
+            ].any((k) => w.key == ValueKey(k)),
       );
       expect(fields, findsNWidgets(3));
       for (var i = 1; i < 3; i++) {
@@ -275,7 +284,19 @@ void main() {
       }
       await tester.tap(fields.first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('محبوب').last);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('sort-option-rating')),
+      );
+      await tester.tap(find.byKey(const ValueKey('sort-option-rating')));
+      await tester.pumpAndSettle();
+      await tester.tap(fields.first);
+      await tester.pumpAndSettle();
+      final all = find.byKey(const ValueKey('sort-option-'));
+      expect(
+        tester.getTopLeft(all).dy,
+        closeTo(tester.getBottomLeft(fields.first).dy + 4, 1),
+      );
+      await tester.tap(all);
       await tester.pumpAndSettle();
       final min = find.byType(TextField);
       final list = find

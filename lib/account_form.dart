@@ -1,3 +1,5 @@
+import 'ui_text.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -98,13 +100,15 @@ class _AccountFormState extends ConsumerState<AccountForm> {
     };
     return Scaffold(
       appBar: AppBar(
-        title: Text(switch (widget.action) {
-          AccountAction.register => 'ثبت نام',
-          AccountAction.recovery => 'بازیابی رمز',
-          AccountAction.password => 'تغییر رمز عبور',
-          AccountAction.phone => 'تغییر تلفن همراه',
-          AccountAction.email => 'تغییر نشانی ایمیل',
-        }),
+        title: Text(
+          ui(context, switch (widget.action) {
+            AccountAction.register => 'ثبت نام',
+            AccountAction.recovery => 'بازیابی رمز',
+            AccountAction.password => 'تغییر رمز عبور',
+            AccountAction.phone => 'تغییر تلفن همراه',
+            AccountAction.email => 'تغییر نشانی ایمیل',
+          }),
+        ),
       ),
       body: SafeArea(
         child: Form(
@@ -140,24 +144,24 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                         onChanged: (v) => values[f] = v,
                         validator: (v) {
                           if (f != 'phone' && (v == null || v.isEmpty)) {
-                            return 'این فیلد الزامی است.';
+                            return ui(context, 'این فیلد الزامی است.');
                           }
                           if (f == 'password' && (v?.length ?? 0) < 10) {
-                            return 'حداقل ۱۰ نویسه وارد کنید.';
+                            return ui(context, 'حداقل ۱۰ نویسه وارد کنید.');
                           }
                           if (f == 'password_confirmation' &&
                               v != values['password']) {
-                            return 'رمزهای عبور یکسان نیستند.';
+                            return ui(context, 'رمزهای عبور یکسان نیستند.');
                           }
                           return null;
                         },
                       ),
                     ),
                   ),
-                if (error != null) Text(error!),
+                if (error != null) Text(ui(context, error!)),
                 FilledButton(
                   onPressed: busy ? null : submit,
-                  child: Text(busy ? 'لطفاً صبر کنید…' : 'ثبت'),
+                  child: Text(ui(context, busy ? 'لطفاً صبر کنید…' : 'ثبت')),
                 ),
               ],
             ),
@@ -226,10 +230,10 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('تغییر و تأیید نشانی ایمیل'),
+      title: Text(ui(context, 'تغییر و تأیید نشانی ایمیل')),
       actions: [
         IconButton(
-          tooltip: 'به‌روزرسانی',
+          tooltip: ui(context, 'به‌روزرسانی'),
           onPressed: refresh,
           icon: const Icon(Icons.refresh),
         ),
@@ -243,7 +247,11 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
             return Center(
               child: TextButton(
                 onPressed: refresh,
-                child: Text('${problem(snap.error)} · تلاش دوباره'),
+                child: Text(
+                  ui(context, '{0} · تلاش دوباره', [
+                    ui(context, problem(snap.error)),
+                  ]),
+                ),
               ),
             );
           }
@@ -254,25 +262,36 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
           return ListView(
             padding: const EdgeInsets.all(20),
             children: [
-              Text('نشانی فعلی', style: Theme.of(context).textTheme.labelLarge),
+              Text(
+                ui(context, 'نشانی فعلی'),
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
               SelectableText(
                 info['email'] as String,
                 textDirection: TextDirection.ltr,
               ),
-              Text(info['verified'] == true ? 'تأیید شده' : 'تأیید نشده'),
+              Text(
+                ui(
+                  context,
+                  info['verified'] == true ? 'تأیید شده' : 'تأیید نشده',
+                ),
+              ),
               if (info['verified'] == false)
                 OutlinedButton(
                   onPressed: sending ? null : verify,
-                  child: const Text('درخواست پیوند تأیید ایمیل'),
+                  child: Text(ui(context, 'درخواست پیوند تأیید ایمیل')),
                 ),
               if (info['pending_email'] case final String email) ...[
                 const SizedBox(height: 16),
-                const Text('در انتظار تأیید نشانی جدید'),
+                Text(ui(context, 'در انتظار تأیید نشانی جدید')),
                 SelectableText(email, textDirection: TextDirection.ltr),
               ],
               const SizedBox(height: 20),
-              const Text(
-                'تا زمان تأیید ایمیل جدید، نشانی فعلی برای ورود فعال می‌ماند.',
+              Text(
+                ui(
+                  context,
+                  'تا زمان تأیید ایمیل جدید، نشانی فعلی برای ورود فعال می‌ماند.',
+                ),
               ),
               const SizedBox(height: 8),
               FilledButton(
@@ -287,10 +306,10 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
                     refresh();
                   }
                 },
-                child: const Text('تغییر نشانی ایمیل'),
+                child: Text(ui(context, 'تغییر نشانی ایمیل')),
               ),
               if (notice != null)
-                Semantics(liveRegion: true, child: Text(notice!)),
+                Semantics(liveRegion: true, child: Text(ui(context, notice!))),
             ],
           );
         },
