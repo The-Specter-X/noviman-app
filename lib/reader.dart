@@ -1,10 +1,11 @@
+import 'ui_text.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import 'api.dart';
-import 'catalog.dart';
 import 'local_store.dart';
 import 'reader_controls.dart';
 
@@ -45,6 +46,7 @@ class ChapterReader extends StatefulWidget {
     required this.store,
     required this.font,
     required this.spacing,
+    this.nextLocked = false,
     required this.onExit,
     required this.onComments,
     required this.onNext,
@@ -57,6 +59,7 @@ class ChapterReader extends StatefulWidget {
   final LocalStore store;
   final double font, spacing;
   final VoidCallback onExit, onComments;
+  final bool nextLocked;
   final VoidCallback? onNext, onPrevious;
   final bool busy;
   @override
@@ -213,7 +216,11 @@ class _ChapterReaderState extends State<ChapterReader>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('اندازهٔ نوشته · ${fa(f.round())}'),
+                Text(
+                  ui(context, 'اندازهٔ نوشته · {0}', [
+                    uiNumber(context, f.round()),
+                  ]),
+                ),
                 Slider(
                   value: f,
                   min: 16,
@@ -221,7 +228,7 @@ class _ChapterReaderState extends State<ChapterReader>
                   divisions: 8,
                   onChanged: (v) => change(() => f = v),
                 ),
-                const Text('فاصلهٔ خط‌ها'),
+                Text(ui(context, 'فاصلهٔ خط‌ها')),
                 Slider(
                   value: s,
                   min: 1.3,
@@ -231,7 +238,7 @@ class _ChapterReaderState extends State<ChapterReader>
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('ذخیره'),
+                  child: Text(ui(context, 'ذخیره')),
                 ),
               ],
             ),
@@ -261,11 +268,14 @@ class _ChapterReaderState extends State<ChapterReader>
           ? AppBar(
               leading: BackButton(onPressed: widget.onExit),
               title: Text(
-                'فصل ${fa(chapter.variant.number)} · ${chapter.variant.group}',
+                ui(context, 'فصل {0} · {1}', [
+                  uiNumber(context, chapter.variant.number),
+                  chapter.variant.group,
+                ]),
               ),
               actions: [
                 IconButton(
-                  tooltip: 'تنظیمات خواندن',
+                  tooltip: ui(context, 'تنظیمات خواندن'),
                   onPressed: preferences,
                   icon: const Icon(Icons.text_fields),
                 ),
@@ -276,7 +286,8 @@ class _ChapterReaderState extends State<ChapterReader>
         child: Column(
           children: [
             if (widget.busy) const LinearProgressIndicator(),
-            if (storageError) const Text('ذخیرهٔ موقعیت روی دستگاه انجام نشد.'),
+            if (storageError)
+              Text(ui(context, 'ذخیرهٔ موقعیت روی دستگاه انجام نشد.')),
             Expanded(
               child: GestureDetector(
                 onTap: () {
@@ -301,6 +312,7 @@ class _ChapterReaderState extends State<ChapterReader>
             ),
             if (controls)
               ReaderControls(
+                nextLocked: widget.nextLocked,
                 previous: widget.busy ? null : widget.onPrevious,
                 next: widget.busy ? null : widget.onNext,
                 comments: widget.busy ? null : widget.onComments,

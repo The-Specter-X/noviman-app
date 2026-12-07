@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'ui_text.dart';
 import 'field_label.dart';
 import 'catalog.dart' show Notice;
 
@@ -22,38 +23,124 @@ class _FiltersState extends State<Filters> {
     super.dispose();
   }
 
-  Widget choice(String key, String name, Map<dynamic, dynamic> options) =>
-      FieldLabel(
-        name,
-        child: DropdownButtonFormField<String>(
-          initialValue: values[key]?.toString() ?? '',
-          decoration: const InputDecoration(),
-          isExpanded: true,
-          items: [
-            const DropdownMenuItem(value: '', child: Text('همه')),
-            for (final e in options.entries)
-              DropdownMenuItem(
-                value: e.key.toString(),
-                child: Text(
-                  e.value.toString(),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: (v) {
+  Widget choice(String key, String name, Map<dynamic, dynamic> options) {
+    final selected = values[key]?.toString() ?? '';
+    final entries = {
+      '': 'همه',
+      for (final entry in options.entries)
+        entry.key.toString(): entry.value.toString(),
+    };
+    String label(String value) => key == 'group' && value.isNotEmpty
+        ? entries[value]!
+        : ui(context, entries[value]!);
+    return FieldLabel(
+      name,
+      child: Builder(
+        builder: (anchor) => InkWell(
+          key: ValueKey('filter-$key'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            FocusManager.instance.primaryFocus?.unfocus();
+            final view = MediaQuery.of(anchor);
+            Rect bounds() {
+              final box = anchor.findRenderObject()! as RenderBox;
+              return box.localToGlobal(Offset.zero) & box.size;
+            }
+
+            if (view.size.height - view.padding.bottom - bounds().bottom <
+                    220 ||
+                view.viewInsets.bottom > 0) {
+              await Scrollable.ensureVisible(
+                anchor,
+                alignment: 0.14,
+                duration: const Duration(milliseconds: 180),
+              );
+              if (!anchor.mounted || !mounted) return;
+            }
+            final field = bounds();
+            final chosen = await showGeneralDialog<String>(
+              context: anchor,
+              barrierDismissible: true,
+              barrierLabel: MaterialLocalizations.of(anchor)
+                  .modalBarrierDismissLabel,
+              barrierColor: Colors.transparent,
+              transitionDuration: const Duration(milliseconds: 100),
+              pageBuilder: (overlay, _, _) {
+                final media = MediaQuery.of(overlay);
+                final height =
+                    (media.size.height -
+                            media.padding.bottom -
+                            media.viewInsets.bottom -
+                            field.bottom -
+                            8)
+                        .clamp(0.0, 288.0);
+                return Stack(
+                  children: [
+                    Positioned(
+                      top: field.bottom + 4,
+                      left: field.left,
+                      width: field.width,
+                      child: Material(
+                        elevation: 6,
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: height),
+                          child: ListView(
+                            padding: EdgeInsets.zero,
+                            primary: false,
+                            shrinkWrap: true,
+                            children: [
+                              for (final entry in entries.entries)
+                                ListTile(
+                                  key: ValueKey('$key-option-${entry.key}'),
+                                  selected: entry.key == selected,
+                                  title: Text(label(entry.key)),
+                                  trailing: entry.key == selected
+                                      ? const Icon(Icons.check)
+                                      : null,
+                                  onTap: () =>
+                                      Navigator.pop(overlay, entry.key),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+            if (chosen == null || !mounted) return;
             setState(() {
-              if (v == null || v.isEmpty) {
+              if (chosen.isEmpty) {
                 values.remove(key);
               } else {
-                values[key] = v;
+                values[key] = chosen;
               }
             });
           },
+          child: InputDecorator(
+            decoration: const InputDecoration(),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label(entries.containsKey(selected) ? selected : ''),
+                  ),
+                ),
+                const Icon(Icons.arrow_drop_down),
+              ],
+            ),
+          ),
         ),
-      );
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('فیلتر و ترتیب')),
+    appBar: AppBar(title: Text(ui(context, 'فیلتر و ترتیب'))),
     body: SafeArea(
       child: FutureBuilder(
         future: options,
@@ -87,7 +174,10 @@ class _FiltersState extends State<Filters> {
                 for (final e in data['groups']) e['id']: e['name'],
               }),
               const SizedBox(height: 24),
-              Text('ژانر', style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                ui(context, 'ژانر'),
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -123,7 +213,7 @@ class _FiltersState extends State<Filters> {
               ),
               const SizedBox(height: 12),
               CheckboxListTile(
-                title: const Text('پنهان کردن نشان‌شده‌ها'),
+                title: Text(ui(context, 'پنهان کردن نشان‌شده‌ها')),
                 value: values['hide'] == '1',
                 onChanged: (v) => setState(() {
                   if (v == true) {
@@ -143,11 +233,11 @@ class _FiltersState extends State<Filters> {
                   }
                   Navigator.pop(context, values);
                 },
-                child: const Text('اعمال فیلتر'),
+                child: Text(ui(context, 'اعمال فیلتر')),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, <String, dynamic>{}),
-                child: const Text('پاک کردن فیلترها'),
+                child: Text(ui(context, 'پاک کردن فیلترها')),
               ),
             ],
           );

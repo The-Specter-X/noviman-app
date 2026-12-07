@@ -2,6 +2,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/api.dart';
+import 'package:noviman/features.dart' show operationId;
 
 void main() {
   test('Dart reads the seeded Go catalog and exactly the owned translation', () async {
@@ -87,5 +88,45 @@ void main() {
         ),
       ),
     );
+
+    final previous = await signed.read(owned, CancelToken());
+    expect(previous.before, isNotEmpty);
+    final next = previous.after!.singleWhere((v) => v.groupId == owned.groupId);
+    expect(next.locked, isTrue);
+    final path = 'translations/${next.id}/unlock';
+    final quote = await signed.get(path);
+    expect(quote['balance'] as int, greaterThanOrEqualTo(next.price));
+    final draft = {
+      'operation': operationId(),
+      'price': next.price,
+      'automatic': true,
+      'from_translation': owned.id,
+    };
+    Future<Json> unlock() async =>
+        (await signed.client.post<Json>(path, data: draft)).data!;
+    expect((await unlock())['state'], 'confirmation_required');
+    await signed.client.put<Json>(
+      'account/reader-settings',
+      data: {'key': 'auto_unlock', 'value': true},
+    );
+    expect((await unlock())['state'], 'completed');
+    expect((await unlock())['state'], 'owned');
+    expect(
+      (await reopened.get(path))['balance'],
+      (quote['balance'] as int) - next.price,
+    );
+    expect((await reopened.read(next, CancelToken())).body, isNotEmpty);
+    final discussion = 'novels/${novel.id}/discussion';
+    final target = await signed.get(discussion);
+    final pick = {
+      'type': target['type'],
+      'target': target['target'],
+      'emoji': 'love',
+    };
+    await signed.client.put<Json>('reactions', data: pick);
+    expect((await reopened.get(discussion))['my_reaction'], 'love');
+    expect((await guest.get(discussion))['my_reaction'], isNull);
+    await reopened.client.put<Json>('reactions', data: {...pick, 'emoji': ''});
+    expect((await signed.get(discussion))['my_reaction'], isNull);
   });
 }

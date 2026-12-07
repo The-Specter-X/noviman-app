@@ -1,3 +1,5 @@
+import 'ui_text.dart';
+
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'api.dart';
 import 'field_label.dart';
 import 'media.dart';
 import 'features.dart';
+import 'wallet_unlock.dart';
 
 import 'package:go_router/go_router.dart';
 
@@ -59,7 +62,7 @@ class DetailScreen extends ConsumerStatefulWidget {
 }
 
 class _DetailScreenState extends ConsumerState<DetailScreen>
-    with WidgetsBindingObserver, RestorationMixin {
+    with RestorationMixin {
   final restoredTranslation = RestorableIntN(null);
 
   @override
@@ -79,7 +82,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   ComicSession? comic;
   bool bookmarked = false, bookmarkReady = false;
   int? preferred, last;
-  bool awaitingCheckout = false;
   final variants = <Variant>[];
   final opened = <int>{};
   int openedGeneration = 0;
@@ -93,7 +95,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     nextPage();
     loadLibrary();
   }
@@ -116,7 +117,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         try {
           final j = await s.api.get('novels/$n/bookmark');
           if (!mounted) return;
-          if (j['last_translation'] is int && await store.enabled(s.owner)) {
+          if (j['last_translation'] is int) {
             final localTime = last == null
                 ? 0
                 : await store.lastOpenedMillis(s.owner, last!);
@@ -186,19 +187,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
 
   Future<void> refreshEntitlements() async {
     if (loading) return;
-    final session = ref.read(sessionProvider), id = session.lastOrder;
-    if (awaitingCheckout && id != null) {
-      try {
-        final status = await session.api.get('orders/$id');
-        await session.api.get('wallet');
-        if (mounted && session.lastOrder == id) {
-          message(context, stateLabel(status['state']));
-          awaitingCheckout = false;
-        }
-      } catch (_) {
-        /* A manual refresh can retry the status read. */
-      }
-    }
     if (!mounted || loading) return;
     final count = page;
     setState(() {
@@ -212,19 +200,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed && awaitingCheckout) {
-      refreshEntitlements();
-    }
-  }
-
   Future<void> jump({int? translation, bool restore = false}) async {
     final number = translation == null
         ? await showDialog<int>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('رفتن به فصل'),
+              title: Text(ui(context, 'رفتن به فصل')),
               content: FieldLabel(
                 'شماره فصل',
                 child: TextField(
@@ -290,7 +271,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   @override
   void dispose() {
     restoredTranslation.dispose();
-    WidgetsBinding.instance.removeObserver(this);
     transfer?.cancel();
     comic?.dispose();
     super.dispose();
@@ -310,7 +290,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       final known = <int>{};
       try {
         known.addAll(await store.openedOnDevice(session.owner, ids));
-        if (session.id != null && await store.enabled(session.owner)) {
+        if (session.id != null) {
           known.addAll(result.items.where((v) => v.opened).map((v) => v.id));
         }
       } catch (_) {
@@ -342,23 +322,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     });
   }
 
-  Future<void> open(Variant v) async {
-    if (v.locked) {
-      final s = ref.read(sessionProvider);
-      if (s.id == null) {
-        message(context, 'برای خرید ابتدا وارد حساب شوید.');
-        return;
-      }
-      awaitingCheckout = true;
-      await startCheckout(
-        context,
-        s,
-        'unlock',
-        v.id,
-        '${v.title} · ${v.group} · ${fa(v.price)} سکه',
-      );
-      return;
-    }
+  Future<void> open(Variant v, {int? nextFrom}) async {
+    if (busy && v.locked) return;
     transfer?.cancel();
     final token = CancelToken();
     transfer = token;
@@ -366,6 +331,29 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     final s = ref.read(sessionProvider), store = ref.read(storeProvider);
     final owner = s.owner, api = s.api, signed = s.id != null;
     try {
+      if (v.locked) {
+        if (!signed) {
+          message(context, 'برای خرید ابتدا وارد حساب شوید.');
+          return;
+        }
+        final granted = await unlockTranslation(
+          context,
+          s,
+          v,
+          token,
+          nextFrom: nextFrom,
+        );
+        if (!mounted || token.isCancelled || granted == null || s.api != api) {
+          return;
+        }
+        v = granted;
+        final index = variants.indexWhere((old) => old.id == v.id);
+        if (index >= 0) {
+          setState(() {
+            variants[index] = granted;
+          });
+        }
+      }
       final chapter = await api.read(v, token);
       if (!mounted || token.isCancelled || s.owner != owner) return;
       if (signed) {
@@ -414,7 +402,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     } catch (e) {
       if (mounted && !token.isCancelled) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(problem(e))));
+            .showSnackBar(SnackBar(content: Text(ui(context, problem(e)))));
       }
     } finally {
       if (mounted && identical(transfer, token) && !token.isCancelled) {
@@ -423,18 +411,34 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
   }
 
+  List<Variant> neighbors(Chapter chapter, bool forward) {
+    final provided = forward ? chapter.after : chapter.before;
+    if (provided != null) return provided;
+    final numbers = variants.where(
+      (v) => forward
+          ? v.number > chapter.variant.number
+          : v.number < chapter.variant.number,
+    );
+    if (numbers.isEmpty) return [];
+    final nearest = forward ? numbers.first.number : numbers.last.number;
+    return numbers.where((v) => v.number == nearest).toList();
+  }
+
+  bool nextLocked(Chapter chapter) {
+    final choices = neighbors(chapter, true);
+    final same = choices
+        .where((v) => v.groupId == chapter.variant.groupId)
+        .firstOrNull;
+    return same?.locked ??
+        (choices.isNotEmpty && choices.every((v) => v.locked));
+  }
+
   Future<void> neighbor(bool forward) async {
     final current = active;
     if (current == null || busy || loading) return;
-    List<Variant> nearby() => variants
-        .where(
-          (v) => forward
-              ? v.number > current.variant.number
-              : v.number < current.variant.number,
-        )
-        .toList();
-    var candidates = nearby();
-    if (!variants.any((v) => v.id == current.variant.id)) {
+    var candidates = neighbors(current, forward);
+    final provided = forward ? current.after : current.before;
+    if (provided == null && !variants.any((v) => v.id == current.variant.id)) {
       try {
         final json = await ref
             .read(sessionProvider)
@@ -449,15 +453,15 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         if (mounted) message(context, problem(e));
         return;
       }
-    } else if (candidates.isEmpty && forward && more) {
+    } else if (provided == null && candidates.isEmpty && forward && more) {
       await nextPage();
       if (!mounted || active != current) return;
       if (error != null) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(problem(error))));
+            .showSnackBar(SnackBar(content: Text(ui(context, problem(error)))));
         return;
       }
-      candidates = nearby();
+      candidates = neighbors(current, forward);
     }
     if (candidates.isEmpty) return;
     final number = (forward ? candidates.first : candidates.last).number;
@@ -466,7 +470,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         .where((v) => v.groupId == current.variant.groupId)
         .firstOrNull;
     if (same != null) {
-      await open(same);
+      await open(same, nextFrom: forward ? current.variant.id : null);
       return;
     }
     choices.sort((a, b) => (a.locked ? 1 : 0).compareTo(b.locked ? 1 : 0));
@@ -476,7 +480,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       builder: (ctx) => ListView(
         shrinkWrap: true,
         children: [
-          ListTile(title: Text('انتخاب گروه برای فصل ${fa(number)}')),
+          ListTile(
+            title: Text(
+              ui(context, 'انتخاب گروه برای فصل {0}', [
+                uiNumber(context, number),
+              ]),
+            ),
+          ),
           for (final v in choices) variantTile(v, () => Navigator.pop(ctx, v)),
         ],
       ),
@@ -507,17 +517,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       leading: v.locked
           ? const Icon(Icons.lock_outline)
           : opened.contains(v.id)
-          ? const Icon(Icons.check_circle_outline, semanticLabel: 'خوانده شده')
+          ? Icon(
+              Icons.check_circle_outline,
+              semanticLabel: ui(context, 'خوانده شده'),
+            )
           : const Icon(Icons.menu_book_outlined),
       title: Text(v.group),
       subtitle: Text(v.title),
       onTap: tap,
       trailing: Text(
-        v.owned
-            ? 'خریداری‌شده'
-            : v.price == 0
-            ? 'رایگان'
-            : '${fa(v.price)} سکه',
+        ui(
+          context,
+          v.owned
+              ? 'خریداری‌شده'
+              : v.price == 0
+              ? 'رایگان'
+              : ui(context, '{0} سکه', [uiNumber(context, v.price)]),
+        ),
       ),
     ),
   );
@@ -525,6 +541,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   @override
   Widget build(BuildContext context) {
     final n = widget.novel, c = active;
+    final previous =
+        c != null &&
+        (neighbors(c, false).isNotEmpty ||
+            c.before == null &&
+                !variants.any((v) => v.id == c.variant.id) &&
+                c.variant.number > 1);
+    final next =
+        c != null && (neighbors(c, true).isNotEmpty || c.after == null && more);
     return PopScope(
       canPop: c == null,
       onPopInvokedWithResult: (popped, _) {
@@ -540,8 +564,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                     owner: ref.read(sessionProvider).owner,
                     exit: leave,
                     onComments: busy ? null : () => comments(c.variant),
-                    previous: busy ? null : () => neighbor(false),
-                    next: busy ? null : () => neighbor(true),
+                    previous: busy || !previous ? null : () => neighbor(false),
+                    next: busy || !next ? null : () => neighbor(true),
+                    nextLocked: nextLocked(c),
                   )
                 : ChapterReader(
                     key: ValueKey(c.variant.id),
@@ -553,13 +578,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                     store: ref.read(storeProvider),
                     onExit: leave,
                     onComments: () => comments(c.variant),
-                    onPrevious: variants.any((v) => v.number < c.variant.number)
-                        ? () => neighbor(false)
-                        : null,
-                    onNext:
-                        more || variants.any((v) => v.number > c.variant.number)
-                        ? () => neighbor(true)
-                        : null,
+                    onPrevious: previous ? () => neighbor(false) : null,
+                    onNext: next ? () => neighbor(true) : null,
+                    nextLocked: nextLocked(c),
                     busy: busy || loading,
                   )
           : Scaffold(
@@ -567,12 +588,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                 title: Text(n.title),
                 actions: [
                   IconButton(
-                    tooltip: 'به‌روزرسانی ترجمه‌ها',
+                    tooltip: ui(context, 'به‌روزرسانی ترجمه‌ها'),
                     onPressed: refreshEntitlements,
                     icon: const Icon(Icons.refresh),
                   ),
                   IconButton(
-                    tooltip: 'نشان',
+                    tooltip: ui(context, 'نشان'),
                     onPressed: bookmark,
                     icon: Icon(
                       bookmarked ? Icons.bookmark : Icons.bookmark_outline,
@@ -627,11 +648,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   TextButton.icon(
                                     onPressed: () => jump(translation: last),
                                     icon: const Icon(Icons.play_arrow),
-                                    label: const Text('ادامهٔ خواندن'),
+                                    label: Text(ui(context, 'ادامهٔ خواندن')),
                                   ),
                                 TextButton(
                                   onPressed: jump,
-                                  child: const Text('رفتن به فصل'),
+                                  child: Text(ui(context, 'رفتن به فصل')),
                                 ),
                                 TextButton(
                                   onPressed: () => pushScreen(
@@ -642,12 +663,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                       novel: n.id,
                                     ),
                                   ),
-                                  child: const Text('دیدگاه‌ها و نقدها'),
+                                  child: Text(ui(context, 'دیدگاه‌ها و نقدها')),
                                 ),
                                 if (variants.isNotEmpty &&
                                     ref.read(sessionProvider).id != null)
                                   PopupMenuButton<int>(
-                                    tooltip: 'مترجم',
+                                    tooltip: ui(context, 'مترجم'),
                                     onSelected: (id) => bookmark(group: id),
                                     itemBuilder: (_) =>
                                         {
@@ -662,16 +683,26 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                               ),
                                             )
                                             .toList(),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(12),
-                                      child: Text('مترجم'),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(12),
+                                      child: Text(
+                                        ui(context, 'مترجم'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary,
+                                            ),
+                                      ),
                                     ),
                                   ),
                               ],
                             ),
                             const Divider(height: 36),
                             Text(
-                              'فصل‌ها و ترجمه‌ها',
+                              ui(context, 'فصل‌ها و ترجمه‌ها'),
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                           ],
@@ -699,7 +730,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   0,
                                 ),
                                 child: Text(
-                                  'فصل ${fa(v.number)}',
+                                  ui(context, 'فصل {0}', [
+                                    uiNumber(context, v.number),
+                                  ]),
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleMedium,
@@ -711,7 +744,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: TextButton(
                                   onPressed: () => comments(v),
-                                  child: const Text('کامنت ها'),
+                                  child: Text(ui(context, 'کامنت ها')),
                                 ),
                               ),
                           ],
@@ -729,10 +762,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                               : more
                               ? OutlinedButton(
                                   onPressed: nextPage,
-                                  child: const Text('فصل‌های بیشتر'),
+                                  child: Text(ui(context, 'فصل‌های بیشتر')),
                                 )
                               : variants.isEmpty
-                              ? const Text('هنوز فصلی منتشر نشده است.')
+                              ? Text(ui(context, 'هنوز فصلی منتشر نشده است.'))
                               : const SizedBox.shrink(),
                         ),
                       ),
