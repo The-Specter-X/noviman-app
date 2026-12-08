@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_RUN: '48050718899'
-  SOURCE_COMMIT: '79826152edd3353595f046ce10148ca316fad915'
+  BUILD_RUN: '48053773300'
+  SOURCE_COMMIT: '810a420be24284eeabea9698194a7023f32eacbc'
   APK: noviman-0.2.7-preview.apk
   TAG: v0.2.7-preview.9
 
@@ -140,7 +140,7 @@ jobs:
           done
           test "$conclusion" = success
           for attempt in {1..120}; do
-            tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48050763250" --jq '.conclusion // ""')
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48053813596" --jq '.conclusion // ""')
             case "$tested" in success) break ;; "") sleep 15 ;; *) echo "Android support check ended with $tested"; exit 1 ;; esac
           done
           test "$tested" = success
@@ -162,6 +162,6 @@ jobs:
           set -euo pipefail
           ref=git/refs/heads/qa-phone-go-0.2.7
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/qa-phone-go-0.2.7" --jq '.object.sha' 2>/dev/null || true)
-          if [[ "$current" == "659049dff9d9aa936111e96fa84de6fd9544e342" ]]; then
+          if [[ "$current" == "054b8a9cf0cd361261c8bd9b38ea381317210d30" ]]; then
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/$ref"
           fi
