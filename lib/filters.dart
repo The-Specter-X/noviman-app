@@ -29,8 +29,7 @@ class _FiltersState extends State<Filters> {
       for (final entry in options.entries)
         entry.key.toString(): entry.value.toString(),
     };
-    String label(String value) =>
-        key == 'group' && value.isNotEmpty ? entries[value]! : entries[value]!;
+
     return FieldLabel(
       name,
       child: Builder(
@@ -93,7 +92,7 @@ class _FiltersState extends State<Filters> {
                                 ListTile(
                                   key: ValueKey('$key-option-${entry.key}'),
                                   selected: entry.key == selected,
-                                  title: Text(label(entry.key)),
+                                  title: Text(entry.value),
                                   trailing: entry.key == selected
                                       ? const Icon(Icons.check)
                                       : null,
@@ -122,11 +121,7 @@ class _FiltersState extends State<Filters> {
             decoration: const InputDecoration(),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(
-                    label(entries.containsKey(selected) ? selected : ''),
-                  ),
-                ),
+                Expanded(child: Text(entries[selected] ?? entries['']!)),
                 const Icon(Icons.arrow_drop_down),
               ],
             ),

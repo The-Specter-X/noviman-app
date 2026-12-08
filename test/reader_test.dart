@@ -44,6 +44,25 @@ class PreviewApi extends Api {
 }
 
 class MemoryStore implements LocalStore {
+  final bookmarks = <String, Map<String, Object?>>{};
+  @override
+  Future<Map<String, Object?>?> bookmark(String owner, int novel) async =>
+      bookmarks['$owner/$novel'];
+  @override
+  Future<void> setBookmark(
+    String owner,
+    int novel,
+    bool active,
+    int? group, {
+    bool local = true,
+  }) async {
+    bookmarks['$owner/$novel'] = {
+      'active': active ? 1 : 0,
+      'group_id': group,
+      'dirty': local ? 1 : 0,
+    };
+  }
+
   final positions = <int, Mark>{};
   int? latest;
   @override
@@ -100,6 +119,82 @@ void main() {
     );
     expect(apiOrigin('https://example.com', debug: false).scheme, 'https');
   });
+
+  testWidgets(
+    'a guest can search and keep a per-series translator without signing in or bookmarking',
+    (t) async {
+      final api = PreviewApi()
+        ..variants = [
+          variant(1),
+          {
+            ...variant(1),
+            'id': 7,
+            'group_id': 2,
+            'group': 'باران',
+            'title': 'گزینه دوم',
+          },
+        ];
+      addTearDown(api.close);
+      api.client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (r, h) {
+            expect(r.path, 'novels/1/groups');
+            h.resolve(
+              Response(
+                requestOptions: r,
+                data: {
+                  'data': [
+                    {'id': 2, 'name': 'باران', 'follows_count': 2},
+                  ],
+                  'more': false,
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final store = MemoryStore(), session = Session(api.origin)..api = api;
+      Widget home() => ProviderScope(
+        overrides: [
+          sessionProvider.overrideWithValue(session),
+          storeProvider.overrideWithValue(store),
+        ],
+        child: MaterialApp(
+          theme: readerTheme(),
+          locale: const Locale('fa'),
+          supportedLocales: const [Locale('fa')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: DetailScreen(novel: demoNovel),
+        ),
+      );
+      t.view.physicalSize = const Size(800, 1500);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(home());
+      await t.pumpAndSettle();
+      await t.tap(find.text('مترجم'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'بار');
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey(2)));
+      await t.pumpAndSettle();
+      expect(session.id, isNull);
+      expect(store.bookmarks.values.single, {
+        'active': 0,
+        'group_id': 2,
+        'dirty': 0,
+      });
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(home());
+      await t.pumpAndSettle();
+      expect(
+        t.getTopLeft(find.text('گزینه دوم')).dy,
+        lessThan(t.getTopLeft(find.text('ترجمه 1')).dy),
+      );
+    },
+  );
 
   testWidgets('only free and owned translations offer comments', (
     tester,

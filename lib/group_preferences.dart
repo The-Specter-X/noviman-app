@@ -261,10 +261,11 @@ class _RankedGroupsScreenState extends State<RankedGroupsScreen> {
       if (!mounted) return;
       if (e.response?.statusCode == 409) {
         await load();
-        if (mounted && error == null)
+        if (mounted && error == null) {
           setState(
             () => error = 'فهرست در دستگاه دیگری تغییر کرده است. ترتیب تازه را بررسی کنید.',
           );
+        }
       } else {
         setState(() => error = problem(e));
       }

@@ -301,9 +301,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                                   Text(n.author),
                                   const SizedBox(height: 8),
                                   Text(
-                                    formatPersian('{0} فصل', [
-                                      persianNumber(n.chapters),
-                                    ]),
+                                    '${persianNumber(n.chapters)} فصل',
                                     style: theme.textTheme.labelMedium,
                                   ),
                                 ],
@@ -463,9 +461,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Text(
                       snap.hasData
-                          ? formatPersian('موجودی کیف پول · {0} سکه', [
-                              persianNumber(snap.requireData['balance'] as int),
-                            ])
+                          ? 'موجودی کیف پول · ${persianNumber(snap.requireData['balance'] as int)} سکه'
                           : 'دریافت موجودی…',
                     ),
                   );

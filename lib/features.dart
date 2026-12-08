@@ -79,10 +79,7 @@ Future<void> startCheckout(
       builder: (ctx) => AlertDialog(
         title: Text('ادامه در مرورگر'),
         content: Text(
-          formatPersian('{0}\nموجودی شما · {1} سکه\nپرداخت نهایی است.', [
-            label,
-            persianNumber(wallet['balance']),
-          ]),
+          '${label}\nموجودی شما · ${persianNumber(wallet['balance'])} سکه\nپرداخت نهایی است.',
         ),
         actions: [
           TextButton(
@@ -113,10 +110,7 @@ Future<void> startCheckout(
     try {
       final order = await api.get('orders/$id');
       if (context.mounted) {
-        message(
-          context,
-          formatPersian('وضعیت سفارش · {0}', [stateLabel(order['state'])]),
-        );
+        message(context, 'وضعیت سفارش · ${stateLabel(order['state'])}');
       }
     } catch (_) {
       if (context.mounted) message(context, problem(e));
@@ -481,18 +475,13 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       return ListTile(
         leading: SizedBox(width: 40, height: 56, child: Cover(n.cover)),
         title: Text(n.title),
-        subtitle: Text(
-          formatPersian('فصل {0} · {1}', [
-            persianNumber(r['number']),
-            r['group'],
-          ]),
-        ),
+        subtitle: Text('فصل ${persianNumber(r['number'])} · ${r['group']}'),
         trailing: Text(
           widget.path == 'owned'
               ? 'خریداری‌شده'
               : r['price'] == 0
               ? 'رایگان'
-              : formatPersian('{0} سکه', [persianNumber(r['price'])]),
+              : '${persianNumber(r['price'])} سکه',
         ),
         onTap: () => context.push('/novels/${n.id}', extra: n),
       );
@@ -538,7 +527,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
               ? Icons.remove_circle_outline
               : Icons.add_circle_outline,
         ),
-        title: Text(formatPersian('{0} سکه', [persianNumber(r['coins'])])),
+        title: Text('${persianNumber(r['coins'])} سکه'),
         subtitle: Text(r['description']),
       );
     }
@@ -612,11 +601,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                         parent: id,
                       ),
                     ),
-                    child: Text(
-                      formatPersian('پاسخ‌ها · {0}', [
-                        persianNumber(r['replies']),
-                      ]),
-                    ),
+                    child: Text('پاسخ‌ها · ${persianNumber(r['replies'])}'),
                   ),
                 IconButton(
                   tooltip: 'گزارش',
@@ -635,7 +620,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     if (wallet && meta.isNotEmpty) {
       return [
         Text(
-          formatPersian('موجودی · {0} سکه', [persianNumber(meta['balance'])]),
+          'موجودی · ${persianNumber(meta['balance'])} سکه',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         ListTile(
@@ -651,11 +636,9 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
         for (final p in meta['packages'])
           ListTile(
             title: Text(p['name']),
-            subtitle: Text(
-              formatPersian('{0} سکه', [persianNumber(p['coins'])]),
-            ),
+            subtitle: Text('${persianNumber(p['coins'])} سکه'),
             trailing: p['rials'] > 0
-                ? Text(formatPersian('{0} ریال', [persianNumber(p['rials'])]))
+                ? Text('${persianNumber(p['rials'])} ریال')
                 : null,
             onTap: meta['mode'] == 'disabled' || p['rials'] == 0
                 ? null
@@ -665,10 +648,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                       session,
                       'topup',
                       p['id'],
-                      formatPersian('{0} · {1} ریال', [
-                        p['name'],
-                        persianNumber(p['rials']),
-                      ]),
+                      '${p['name']} · ${persianNumber(p['rials'])} ریال',
                     ),
                   ),
           ),
@@ -677,9 +657,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
           ListTile(
             title: Text(o['kind'] == 'topup' ? 'افزایش موجودی' : 'خرید ترجمه'),
             subtitle: Text(stateLabel(o['state'])),
-            trailing: Text(
-              formatPersian('{0} سکه', [persianNumber(o['coins'])]),
-            ),
+            trailing: Text('${persianNumber(o['coins'])} سکه'),
           ),
         const Divider(),
         Text('گردش حساب'),
@@ -869,11 +847,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(
-        widget.group != null || widget.ticket != null
-            ? widget.title
-            : widget.title,
-      ),
+      title: Text(widget.title),
       actions: [
         IconButton(
           tooltip: 'به‌روزرسانی',

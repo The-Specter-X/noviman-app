@@ -1,5 +1,3 @@
-import 'ui_text.dart';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -245,9 +243,7 @@ class _EmailSettingsState extends ConsumerState<EmailSettings>
             return Center(
               child: TextButton(
                 onPressed: refresh,
-                child: Text(
-                  formatPersian('{0} · تلاش دوباره', [problem(snap.error)]),
-                ),
+                child: Text('${problem(snap.error)} · تلاش دوباره'),
               ),
             );
           }

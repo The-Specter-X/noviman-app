@@ -278,17 +278,14 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
                             .ceil(),
                       ),
                       retry: () => session.retry(i),
-                      label: formatPersian('تصویر {0}', [persianNumber(i + 1)]),
+                      label: 'تصویر ${persianNumber(i + 1)}',
                     );
                   },
                 ),
               ),
             ),
             Text(
-              formatPersian('{0} از {1}', [
-                persianNumber(page + 1),
-                persianNumber(c.segments.length),
-              ]),
+              '${persianNumber(page + 1)} از ${persianNumber(c.segments.length)}',
             ),
             ReaderControls(
               nextLocked: widget.nextLocked,

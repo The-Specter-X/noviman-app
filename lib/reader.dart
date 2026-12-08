@@ -216,11 +216,7 @@ class _ChapterReaderState extends State<ChapterReader>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  formatPersian('اندازهٔ نوشته · {0}', [
-                    persianNumber(f.round()),
-                  ]),
-                ),
+                Text('اندازهٔ نوشته · ${persianNumber(f.round())}'),
                 Slider(
                   value: f,
                   min: 16,
@@ -268,10 +264,7 @@ class _ChapterReaderState extends State<ChapterReader>
           ? AppBar(
               leading: BackButton(onPressed: widget.onExit),
               title: Text(
-                formatPersian('فصل {0} · {1}', [
-                  persianNumber(chapter.variant.number),
-                  chapter.variant.group,
-                ]),
+                'فصل ${persianNumber(chapter.variant.number)} · ${chapter.variant.group}',
               ),
               actions: [
                 IconButton(

@@ -20,8 +20,9 @@ Future<Variant?> unlockTranslation(
       context.mounted && !cancel.isCancelled && session.api == api;
   final quote = await api.get(path);
   if (!current()) return null;
-  if (quote['translation'] != item.id)
+  if (quote['translation'] != item.id) {
     throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
+  }
   final price = quote['price'] as int;
   var balance = quote['balance'] as int;
   if (quote['owned'] == true || price == 0) return Variant.granted(item, price);
@@ -62,10 +63,12 @@ Future<Variant?> unlockTranslation(
       },
     )).data!;
     if (!current()) return null;
-    if (result['translation'] != item.id)
+    if (result['translation'] != item.id) {
       throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
-    if (result['state'] == 'completed' || result['state'] == 'owned')
+    }
+    if (result['state'] == 'completed' || result['state'] == 'owned') {
       return Variant.granted(item, result['price'] as int);
+    }
     if (automatic &&
         (result['state'] == 'confirmation_required' ||
             result['state'] == 'insufficient')) {
@@ -73,8 +76,9 @@ Future<Variant?> unlockTranslation(
       balance = result['balance'] as int;
       continue;
     }
-    if (result['state'] == 'insufficient')
+    if (result['state'] == 'insufficient') {
       throw const ApiProblem('موجودی سکه برای این ترجمه کافی نیست.');
+    }
     throw const ApiProblem('خرید انجام نشد. اطلاعات فصل را به‌روزرسانی کنید.');
   }
   return null;

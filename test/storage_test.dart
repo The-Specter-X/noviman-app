@@ -6,6 +6,35 @@ import 'package:noviman/reader.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  test('upgrading a device previously set to English preserves history and removes the locale setting', () async {
+    sqfliteFfiInit();
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/locale.db';
+    var store = LocalStore(factory: databaseFactoryFfi, path: path);
+    await store.recordOpen('account', 8, 3, 1);
+    await store.close();
+    final db = await databaseFactoryFfi.openDatabase(path);
+    await db.execute(
+      'CREATE TABLE app_locale(id INTEGER PRIMARY KEY,language TEXT)',
+    );
+    await db.execute("INSERT INTO app_locale VALUES(1,'en')");
+    await db.setVersion(7);
+    await db.close();
+    store = LocalStore(factory: databaseFactoryFfi, path: path);
+    expect(await store.last('account', 8), 3);
+    await store.close();
+    final check = await databaseFactoryFfi.openDatabase(path);
+    expect(await check.getVersion(), 8);
+    expect(
+      await check.rawQuery(
+        "SELECT name FROM sqlite_master WHERE name='app_locale'",
+      ),
+      isEmpty,
+    );
+    await check.close();
+  });
+
   test('schema three keeps populated pending edits and settings through the paragraph migration', () async {
     sqfliteFfiInit();
     final dir = await Directory.systemTemp.createTemp();

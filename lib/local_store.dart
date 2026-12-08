@@ -80,6 +80,10 @@ class LocalStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  static Future<void> addOpenTime(Database db) => db.execute(
+    'ALTER TABLE marks ADD COLUMN opened_ms INTEGER NOT NULL DEFAULT 0',
+  );
+
   Future<Set<int>> openedOnDevice(String owner, List<int> ids) async {
     final db = await _database, result = <int>{};
     for (var start = 0; start < ids.length; start += 500) {

@@ -285,7 +285,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   }
 
   Future<void> refreshEntitlements() async {
-    if (loading) return;
     if (!mounted || loading) return;
     final count = page;
     setState(() {
@@ -601,7 +600,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
             ? 'خریداری‌شده'
             : v.price == 0
             ? 'رایگان'
-            : formatPersian('{0} سکه', [persianNumber(v.price)]),
+            : '${persianNumber(v.price)} سکه',
       ),
     ),
   );
@@ -772,9 +771,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   0,
                                 ),
                                 child: Text(
-                                  formatPersian('فصل {0}', [
-                                    persianNumber(v.number),
-                                  ]),
+                                  'فصل ${persianNumber(v.number)}',
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleMedium,
