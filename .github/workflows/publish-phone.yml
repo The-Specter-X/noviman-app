@@ -1,0 +1,167 @@
+name: Publish phone preview 0.2.7
+on:
+  push:
+    branches: [publish-phone-0.2.7-9]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publish-phone-0.2.7-9
+  cancel-in-progress: false
+
+env:
+  BUILD_RUN: '48050718899'
+  SOURCE_COMMIT: '79826152edd3353595f046ce10148ca316fad915'
+  APK: noviman-0.2.7-preview.apk
+  TAG: v0.2.7-preview.9
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Locate the reviewed build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
+          gh api "$api" | jq -e --arg sha "$SOURCE_COMMIT" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo
+            and .event == "push" and .path == ".github/workflows/android.yml"'
+          for i in {1..100}; do
+            result=$(gh api "$api/jobs?per_page=100" --jq '[.jobs[] | select(.name == "phone" or .name == "build") | (.conclusion // "")] | if any(. != "" and . != "success") then "failed" elif length == 2 and all(. == "success") then "success" else "" end')
+            case "$result" in
+              success) break ;;
+              "") sleep 15 ;;
+              *) echo "Phone build ended with $result"; exit 1 ;;
+            esac
+          done
+          test "$result" = success
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: noviman-phone-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;36.0.0
+          cmdline-tools-version: '14742923'
+      - name: Sign this test build and verify its identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          keydir=$(mktemp -d)
+          trap 'rm -rf -- "$keydir"' EXIT
+          export PREVIEW_PASSWORD
+          PREVIEW_PASSWORD=$(openssl rand -hex 32)
+          keytool -genkeypair -storetype PKCS12 -keystore "$keydir/preview.p12" -storepass:env PREVIEW_PASSWORD -keypass:env PREVIEW_PASSWORD -alias phone-preview -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Noviman Phone Test'
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$keydir/preview.p12" --ks-key-alias phone-preview --ks-pass env:PREVIEW_PASSWORD --key-pass env:PREVIEW_PASSWORD --v4-signing-enabled false --out "dist/$APK" unsigned/noviman-phone-unsigned.apk
+          "$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "dist/$APK"
+          "$tools/aapt" dump badging "dist/$APK" > "$RUNNER_TEMP/phone-info"
+          grep -F "package: name='ir.noviman.reader.preview' versionCode='9' versionName='0.2.7'" "$RUNNER_TEMP/phone-info"
+          grep -F "sdkVersion:'24'" "$RUNNER_TEMP/phone-info"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/phone-info"; then exit 1; fi
+          python3 - <<'PY'
+          import os, zipfile
+          with zipfile.ZipFile("dist/" + os.environ["APK"]) as apk:
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+                  compiled = apk.read("lib/" + abi + "/libapp.so")
+                  assert b"https://medisonjan.ir" in compiled, abi
+          PY
+          (cd dist && sha256sum "$APK" > "$APK.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-phone-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 35]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-phone-preview
+          path: dist
+      - name: Enable the Android emulator
+        run: |
+          sudo rm -rf -- /usr/share/dotnet "${ANDROID_HOME:?}/ndk"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install "dist/$APK"
+            adb shell am start -W -n ir.noviman.reader.preview/io.flutter.embedding.android.FlutterActivity > launch.txt
+            grep -F 'Status: ok' launch.txt
+            sleep 3
+            adb shell pidof ir.noviman.reader.preview
+            adb uninstall ir.noviman.reader.preview
+
+  publish:
+    needs: install
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-phone-preview
+          path: dist
+      - name: Publish the verified APK
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..120}; do
+            conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.conclusion // ""')
+            case "$conclusion" in
+              success) break ;;
+              "") sleep 15 ;;
+              *) echo "Android qualification ended with $conclusion"; exit 1 ;;
+            esac
+          done
+          test "$conclusion" = success
+          for attempt in {1..120}; do
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48050763250" --jq '.conclusion // ""')
+            case "$tested" in success) break ;; "") sleep 15 ;; *) echo "Android support check ended with $tested"; exit 1 ;; esac
+          done
+          test "$tested" = success
+          sha256sum -c "$APK.sha256"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Download **noviman-0.2.7-preview.apk** on your Android phone. Works on Android 7.0 (API 24) and later and connects to https://medisonjan.ir.
+
+          - The Android interface is Persian. Existing reading history and theme settings are preserved in a same-key update.
+          - Guests can search and choose translators per series. Signed-in readers can rank groups in Settings. Other groups are ordered by followers.
+          - A paid chapter shows its cost and the wallet balance before an insufficient-funds message. Cancelling sends no purchase. With enough coins, optional automatic purchases apply only to an explicit Next tap.
+
+          Deploy the matching Noviman Go server with its existing database. External coin top-ups are disabled in this preview. This test APK uses a one-off signing key. When replacing an older test build, let reading progress sync and uninstall the old preview first. Android removes local guest history and device preferences on uninstall. Sign in again to recover account data.
+          NOTES
+          gh release create "$TAG" "$APK" "$APK.sha256" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease --latest=false --title 'Noviman Android 0.2.7 · phone preview' --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Remove the temporary integration branch after qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref=git/refs/heads/qa-phone-go-0.2.7
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/qa-phone-go-0.2.7" --jq '.object.sha' 2>/dev/null || true)
+          if [[ "$current" == "659049dff9d9aa936111e96fa84de6fd9544e342" ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/$ref"
+          fi
