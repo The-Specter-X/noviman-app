@@ -216,11 +216,7 @@ class _ChapterReaderState extends State<ChapterReader>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  ui(context, 'اندازهٔ نوشته · {0}', [
-                    uiNumber(context, f.round()),
-                  ]),
-                ),
+                Text('اندازهٔ نوشته · ${persianNumber(f.round())}'),
                 Slider(
                   value: f,
                   min: 16,
@@ -228,7 +224,7 @@ class _ChapterReaderState extends State<ChapterReader>
                   divisions: 8,
                   onChanged: (v) => change(() => f = v),
                 ),
-                Text(ui(context, 'فاصلهٔ خط‌ها')),
+                Text('فاصلهٔ خط‌ها'),
                 Slider(
                   value: s,
                   min: 1.3,
@@ -238,7 +234,7 @@ class _ChapterReaderState extends State<ChapterReader>
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(ui(context, 'ذخیره')),
+                  child: Text('ذخیره'),
                 ),
               ],
             ),
@@ -268,14 +264,11 @@ class _ChapterReaderState extends State<ChapterReader>
           ? AppBar(
               leading: BackButton(onPressed: widget.onExit),
               title: Text(
-                ui(context, 'فصل {0} · {1}', [
-                  uiNumber(context, chapter.variant.number),
-                  chapter.variant.group,
-                ]),
+                'فصل ${persianNumber(chapter.variant.number)} · ${chapter.variant.group}',
               ),
               actions: [
                 IconButton(
-                  tooltip: ui(context, 'تنظیمات خواندن'),
+                  tooltip: 'تنظیمات خواندن',
                   onPressed: preferences,
                   icon: const Icon(Icons.text_fields),
                 ),
@@ -286,8 +279,7 @@ class _ChapterReaderState extends State<ChapterReader>
         child: Column(
           children: [
             if (widget.busy) const LinearProgressIndicator(),
-            if (storageError)
-              Text(ui(context, 'ذخیرهٔ موقعیت روی دستگاه انجام نشد.')),
+            if (storageError) Text('ذخیرهٔ موقعیت روی دستگاه انجام نشد.'),
             Expanded(
               child: GestureDetector(
                 onTap: () {

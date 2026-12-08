@@ -45,7 +45,7 @@ class _ReactionBarState extends State<ReactionBar> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(ui(context, problem(e)))));
+            .showSnackBar(SnackBar(content: Text(problem(e))));
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -64,11 +64,10 @@ class _ReactionBarState extends State<ReactionBar> {
             Builder(
               builder: (context) {
                 final selected = summary['my_reaction'] == entry.key;
-                final count = uiNumber(
-                  context,
+                final count = persianNumber(
                   (summary['reactions'] as Map?)?[entry.key] ?? 0,
                 );
-                final label = ui(context, entry.value);
+                final label = entry.value;
                 return Semantics(
                   button: true,
                   selected: selected,

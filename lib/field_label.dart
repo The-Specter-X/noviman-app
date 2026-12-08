@@ -1,5 +1,3 @@
-import 'ui_text.dart';
-
 import 'package:material_ui/material_ui.dart';
 
 /// A separate label keeps the outline intact at every focus and text scale.
@@ -13,13 +11,10 @@ class FieldLabel extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     children: [
       ExcludeSemantics(
-        child: Text(
-          ui(context, label),
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
+        child: Text(label, style: Theme.of(context).textTheme.labelLarge),
       ),
       const SizedBox(height: 6),
-      Semantics(label: ui(context, label), child: child),
+      Semantics(label: label, child: child),
     ],
   );
 }

@@ -1,5 +1,3 @@
-import 'ui_text.dart';
-
 import 'package:material_ui/material_ui.dart';
 
 class ReaderControls extends StatelessWidget {
@@ -25,7 +23,7 @@ class ReaderControls extends StatelessWidget {
             child: TextButton.icon(
               onPressed: comments,
               icon: const Icon(Icons.chat_bubble_outline, size: 18),
-              label: Text(ui(context, 'کامنت ها')),
+              label: Text('کامنت ها'),
             ),
           ),
         ),
@@ -36,22 +34,22 @@ class ReaderControls extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Tooltip(
-                message: ui(context, 'فصل قبل'),
+                message: 'فصل قبل',
                 child: TextButton.icon(
                   onPressed: previous,
                   icon: const Icon(Icons.chevron_left),
-                  label: Text(ui(context, 'قبلی')),
+                  label: Text('قبلی'),
                 ),
               ),
               Tooltip(
-                message: ui(context, nextLocked ? 'فصل بعد · قفل' : 'فصل بعد'),
+                message: nextLocked ? 'فصل بعد · قفل' : 'فصل بعد',
                 child: TextButton.icon(
                   onPressed: next,
                   icon: Icon(
                     nextLocked ? Icons.lock_outline : Icons.chevron_right,
                     size: 20,
                   ),
-                  label: Text(ui(context, 'بعدی')),
+                  label: Text('بعدی'),
                 ),
               ),
             ],

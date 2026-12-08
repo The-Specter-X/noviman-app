@@ -244,7 +244,7 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
       body: SafeArea(
         child: Column(
           children: [
-            if (saveError) Text(ui(context, 'ذخیرهٔ موقعیت انجام نشد.')),
+            if (saveError) Text('ذخیرهٔ موقعیت انجام نشد.'),
             Expanded(
               child: ListenableBuilder(
                 listenable: session,
@@ -278,19 +278,14 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
                             .ceil(),
                       ),
                       retry: () => session.retry(i),
-                      label: ui(context, 'تصویر {0}', [
-                        uiNumber(context, i + 1),
-                      ]),
+                      label: 'تصویر ${persianNumber(i + 1)}',
                     );
                   },
                 ),
               ),
             ),
             Text(
-              ui(context, '{0} از {1}', [
-                uiNumber(context, page + 1),
-                uiNumber(context, c.segments.length),
-              ]),
+              '${persianNumber(page + 1)} از ${persianNumber(c.segments.length)}',
             ),
             ReaderControls(
               nextLocked: widget.nextLocked,

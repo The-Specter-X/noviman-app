@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
-import 'ui_text.dart';
 import 'field_label.dart';
 import 'catalog.dart' show Notice;
 
@@ -30,9 +29,7 @@ class _FiltersState extends State<Filters> {
       for (final entry in options.entries)
         entry.key.toString(): entry.value.toString(),
     };
-    String label(String value) => key == 'group' && value.isNotEmpty
-        ? entries[value]!
-        : ui(context, entries[value]!);
+
     return FieldLabel(
       name,
       child: Builder(
@@ -95,7 +92,7 @@ class _FiltersState extends State<Filters> {
                                 ListTile(
                                   key: ValueKey('$key-option-${entry.key}'),
                                   selected: entry.key == selected,
-                                  title: Text(label(entry.key)),
+                                  title: Text(entry.value),
                                   trailing: entry.key == selected
                                       ? const Icon(Icons.check)
                                       : null,
@@ -124,11 +121,7 @@ class _FiltersState extends State<Filters> {
             decoration: const InputDecoration(),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(
-                    label(entries.containsKey(selected) ? selected : ''),
-                  ),
-                ),
+                Expanded(child: Text(entries[selected] ?? entries['']!)),
                 const Icon(Icons.arrow_drop_down),
               ],
             ),
@@ -140,7 +133,7 @@ class _FiltersState extends State<Filters> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(ui(context, 'فیلتر و ترتیب'))),
+    appBar: AppBar(title: Text('فیلتر و ترتیب')),
     body: SafeArea(
       child: FutureBuilder(
         future: options,
@@ -174,10 +167,7 @@ class _FiltersState extends State<Filters> {
                 for (final e in data['groups']) e['id']: e['name'],
               }),
               const SizedBox(height: 24),
-              Text(
-                ui(context, 'ژانر'),
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
+              Text('ژانر', style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -213,7 +203,7 @@ class _FiltersState extends State<Filters> {
               ),
               const SizedBox(height: 12),
               CheckboxListTile(
-                title: Text(ui(context, 'پنهان کردن نشان‌شده‌ها')),
+                title: Text('پنهان کردن نشان‌شده‌ها'),
                 value: values['hide'] == '1',
                 onChanged: (v) => setState(() {
                   if (v == true) {
@@ -233,11 +223,11 @@ class _FiltersState extends State<Filters> {
                   }
                   Navigator.pop(context, values);
                 },
-                child: Text(ui(context, 'اعمال فیلتر')),
+                child: Text('اعمال فیلتر'),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, <String, dynamic>{}),
-                child: Text(ui(context, 'پاک کردن فیلترها')),
+                child: Text('پاک کردن فیلترها'),
               ),
             ],
           );

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
 import 'field_label.dart';
+import 'group_preferences.dart';
 import 'media.dart';
 import 'features.dart';
 import 'wallet_unlock.dart';
@@ -84,7 +85,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   int? preferred, last;
   final variants = <Variant>[];
   final opened = <int>{};
-  int openedGeneration = 0;
+  int openedGeneration = 0, preferenceEdits = 0;
   Chapter? active;
   Mark? mark;
   double font = 20, spacing = 1.9;
@@ -103,17 +104,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     final s = ref.read(sessionProvider),
         store = ref.read(storeProvider),
         n = widget.novel.id;
-    final generation = openedGeneration;
+    final generation = openedGeneration, edit = preferenceEdits;
     try {
       final saved = await store.last(s.owner, n);
       if (mounted && generation == openedGeneration) {
         setState(() => last = saved);
       }
     } catch (_) {}
-    if (s.id == null) return;
     try {
       var row = await store.bookmark(s.owner, n);
-      if (row?['dirty'] != 1) {
+      if (s.id != null && row?['dirty'] != 1) {
         try {
           final j = await s.api.get('novels/$n/bookmark');
           if (!mounted) return;
@@ -144,16 +144,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       if (mounted) {
         setState(() {
           bookmarked = row?['active'] == 1;
-          preferred = row?['group_id'] as int?;
+          if (edit == preferenceEdits) preferred = row?['group_id'] as int?;
           bookmarkReady = true;
         });
       }
     } catch (e) {
-      if (mounted) message(context, problem(e));
+      if (mounted && s.id != null) message(context, problem(e));
     }
   }
 
-  Future<void> bookmark({int? group}) async {
+  Future<void> bookmark() async {
     final s = ref.read(sessionProvider);
     if (s.id == null) {
       s.guestBookmark = (
@@ -168,8 +168,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       await loadLibrary();
       return;
     }
-    final active = group == null ? !bookmarked : bookmarked,
-        g = group ?? preferred;
+    final active = !bookmarked, g = preferred;
     try {
       await ref
           .read(storeProvider)
@@ -185,8 +184,121 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
   }
 
+  Future<void> chooseSeriesGroup() async {
+    final session = ref.read(sessionProvider), owner = session.owner;
+    final choice = await pickGroup(
+      context,
+      session.api,
+      series: widget.novel.id,
+      selected: preferred,
+    );
+    if (choice == null || !mounted || session.owner != owner) return;
+    if (session.id != null && !bookmarkReady) {
+      await loadLibrary();
+      if (!mounted || !bookmarkReady || session.owner != owner) return;
+    }
+    final selected = choice.id == 0 ? null : choice.id;
+    ++preferenceEdits;
+    try {
+      await ref
+          .read(storeProvider)
+          .setBookmark(
+            owner,
+            widget.novel.id,
+            bookmarked,
+            selected,
+            local: session.id != null,
+          );
+      if (mounted && session.owner == owner) {
+        setState(() => preferred = selected);
+      }
+    } catch (e) {
+      if (mounted) {
+        if (session.id == null) setState(() => preferred = selected);
+        message(context, problem(e));
+      }
+    }
+  }
+
+  List<Variant> seriesOrder(List<Variant> source) {
+    if (preferred == null) return source;
+    final ordered = <Variant>[];
+    var start = 0;
+    while (start < source.length) {
+      var end = start + 1;
+      while (end < source.length &&
+          source[end].number == source[start].number) {
+        end++;
+      }
+      final group = source.getRange(start, end);
+      ordered
+        ..addAll(group.where((v) => v.groupId == preferred))
+        ..addAll(group.where((v) => v.groupId != preferred));
+      start = end;
+    }
+    return ordered;
+  }
+
+  Future<Variant?> chooseTranslation(List<Variant> choices) {
+    var query = '';
+    String normalized(String name) => name
+        .replaceAll('ي', 'ی')
+        .replaceAll('ك', 'ک')
+        .replaceAll('‌', ' ')
+        .toLowerCase()
+        .trim();
+    final ordered = seriesOrder(choices);
+    return showModalBottomSheet<Variant>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, change) {
+          final found = ordered
+              .where((v) => normalized(v.group).contains(query))
+              .toList();
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: FractionallySizedBox(
+              heightFactor: .70,
+              child: Column(
+                children: [
+                  Text(
+                    'انتخاب مترجم فصل ${persianNumber(choices.first.number)}',
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: TextField(
+                      onChanged: (v) => change(() => query = normalized(v)),
+                      decoration: const InputDecoration(
+                        hintText: 'جست‌وجوی نام گروه',
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        for (final v in found)
+                          variantTile(v, () => Navigator.pop(sheet, v)),
+                        if (found.isEmpty)
+                          const ListTile(title: Text('گروهی پیدا نشد.')),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> refreshEntitlements() async {
-    if (loading) return;
     if (!mounted || loading) return;
     final count = page;
     setState(() {
@@ -205,7 +317,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         ? await showDialog<int>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: Text(ui(context, 'رفتن به فصل')),
+              title: Text('رفتن به فصل'),
               content: FieldLabel(
                 'شماره فصل',
                 child: TextField(
@@ -253,15 +365,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         message(context, 'فصل پیدا نشد.');
         return;
       }
-      final chosen = await showModalBottomSheet<Variant>(
-        context: context,
-        builder: (ctx) => ListView(
-          shrinkWrap: true,
-          children: [
-            for (final v in vs) variantTile(v, () => Navigator.pop(ctx, v)),
-          ],
-        ),
-      );
+      final chosen = await chooseTranslation(vs);
       if (chosen != null && mounted) await open(chosen);
     } catch (e) {
       if (mounted) message(context, problem(e));
@@ -402,7 +506,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     } catch (e) {
       if (mounted && !token.isCancelled) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(ui(context, problem(e)))));
+            .showSnackBar(SnackBar(content: Text(problem(e))));
       }
     } finally {
       if (mounted && identical(transfer, token) && !token.isCancelled) {
@@ -458,7 +562,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       if (!mounted || active != current) return;
       if (error != null) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(ui(context, problem(error)))));
+            .showSnackBar(SnackBar(content: Text(problem(error))));
         return;
       }
       candidates = neighbors(current, forward);
@@ -473,24 +577,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       await open(same, nextFrom: forward ? current.variant.id : null);
       return;
     }
-    choices.sort((a, b) => (a.locked ? 1 : 0).compareTo(b.locked ? 1 : 0));
-    final chosen = await showModalBottomSheet<Variant>(
-      context: context,
-      useSafeArea: true,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(
-            title: Text(
-              ui(context, 'انتخاب گروه برای فصل {0}', [
-                uiNumber(context, number),
-              ]),
-            ),
-          ),
-          for (final v in choices) variantTile(v, () => Navigator.pop(ctx, v)),
-        ],
-      ),
-    );
+    final chosen = await chooseTranslation(choices);
     if (mounted && chosen != null && active == current) await open(chosen);
   }
 
@@ -517,29 +604,24 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       leading: v.locked
           ? const Icon(Icons.lock_outline)
           : opened.contains(v.id)
-          ? Icon(
-              Icons.check_circle_outline,
-              semanticLabel: ui(context, 'خوانده شده'),
-            )
+          ? Icon(Icons.check_circle_outline, semanticLabel: 'خوانده شده')
           : const Icon(Icons.menu_book_outlined),
       title: Text(v.group),
       subtitle: Text(v.title),
       onTap: tap,
       trailing: Text(
-        ui(
-          context,
-          v.owned
-              ? 'خریداری‌شده'
-              : v.price == 0
-              ? 'رایگان'
-              : ui(context, '{0} سکه', [uiNumber(context, v.price)]),
-        ),
+        v.owned
+            ? 'خریداری‌شده'
+            : v.price == 0
+            ? 'رایگان'
+            : '${persianNumber(v.price)} سکه',
       ),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
+    final displayed = seriesOrder(variants);
     final n = widget.novel, c = active;
     final previous =
         c != null &&
@@ -588,12 +670,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                 title: Text(n.title),
                 actions: [
                   IconButton(
-                    tooltip: ui(context, 'به‌روزرسانی ترجمه‌ها'),
+                    tooltip: 'به‌روزرسانی ترجمه‌ها',
                     onPressed: refreshEntitlements,
                     icon: const Icon(Icons.refresh),
                   ),
                   IconButton(
-                    tooltip: ui(context, 'نشان'),
+                    tooltip: 'نشان',
                     onPressed: bookmark,
                     icon: Icon(
                       bookmarked ? Icons.bookmark : Icons.bookmark_outline,
@@ -648,11 +730,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   TextButton.icon(
                                     onPressed: () => jump(translation: last),
                                     icon: const Icon(Icons.play_arrow),
-                                    label: Text(ui(context, 'ادامهٔ خواندن')),
+                                    label: Text('ادامهٔ خواندن'),
                                   ),
                                 TextButton(
                                   onPressed: jump,
-                                  child: Text(ui(context, 'رفتن به فصل')),
+                                  child: Text('رفتن به فصل'),
                                 ),
                                 TextButton(
                                   onPressed: () => pushScreen(
@@ -663,46 +745,19 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                       novel: n.id,
                                     ),
                                   ),
-                                  child: Text(ui(context, 'دیدگاه‌ها و نقدها')),
+                                  child: Text('دیدگاه‌ها و نقدها'),
                                 ),
-                                if (variants.isNotEmpty &&
-                                    ref.read(sessionProvider).id != null)
-                                  PopupMenuButton<int>(
-                                    tooltip: ui(context, 'مترجم'),
-                                    onSelected: (id) => bookmark(group: id),
-                                    itemBuilder: (_) =>
-                                        {
-                                              for (final v in variants)
-                                                v.groupId: v.group,
-                                            }.entries
-                                            .map(
-                                              (e) => CheckedPopupMenuItem(
-                                                checked: e.key == preferred,
-                                                value: e.key,
-                                                child: Text(e.value),
-                                              ),
-                                            )
-                                            .toList(),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Text(
-                                        ui(context, 'مترجم'),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelLarge
-                                            ?.copyWith(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .primary,
-                                            ),
-                                      ),
-                                    ),
+                                if (variants.isNotEmpty)
+                                  TextButton.icon(
+                                    onPressed: chooseSeriesGroup,
+                                    icon: const Icon(Icons.groups_outlined),
+                                    label: const Text('مترجم'),
                                   ),
                               ],
                             ),
                             const Divider(height: 36),
                             Text(
-                              ui(context, 'فصل‌ها و ترجمه‌ها'),
+                              'فصل‌ها و ترجمه‌ها',
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                           ],
@@ -714,14 +769,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                         child: LinearProgressIndicator(),
                       ),
                     SliverList.builder(
-                      itemCount: variants.length,
+                      itemCount: displayed.length,
                       itemBuilder: (context, i) {
-                        final v = variants[i];
+                        final v = displayed[i];
                         return Column(
                           key: ValueKey(v.id),
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (i == 0 || variants[i - 1].number != v.number)
+                            if (i == 0 || displayed[i - 1].number != v.number)
                               Padding(
                                 padding: const EdgeInsetsDirectional.fromSTEB(
                                   20,
@@ -730,9 +785,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   0,
                                 ),
                                 child: Text(
-                                  ui(context, 'فصل {0}', [
-                                    uiNumber(context, v.number),
-                                  ]),
+                                  'فصل ${persianNumber(v.number)}',
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleMedium,
@@ -744,7 +797,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: TextButton(
                                   onPressed: () => comments(v),
-                                  child: Text(ui(context, 'کامنت ها')),
+                                  child: Text('کامنت ها'),
                                 ),
                               ),
                           ],
@@ -762,10 +815,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                               : more
                               ? OutlinedButton(
                                   onPressed: nextPage,
-                                  child: Text(ui(context, 'فصل‌های بیشتر')),
+                                  child: Text('فصل‌های بیشتر'),
                                 )
                               : variants.isEmpty
-                              ? Text(ui(context, 'هنوز فصلی منتشر نشده است.'))
+                              ? Text('هنوز فصلی منتشر نشده است.')
                               : const SizedBox.shrink(),
                         ),
                       ),

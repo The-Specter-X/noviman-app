@@ -30,7 +30,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 7,
+      version: 8,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -42,7 +42,7 @@ class LocalStore {
         await addParagraphs(db);
         await createAppearance(db);
         await addOpenTime(db);
-        await accountSyncAndLanguage(db);
+        await db.execute('DROP TABLE IF EXISTS sync_options');
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -55,7 +55,12 @@ class LocalStore {
         if (oldVersion < 4) await addParagraphs(db);
         if (oldVersion < 5) await createAppearance(db);
         if (oldVersion < 6) await addOpenTime(db);
-        if (oldVersion < 7) await accountSyncAndLanguage(db);
+        if (oldVersion < 7) {
+          await db.execute('DROP TABLE IF EXISTS sync_options');
+        }
+        if (oldVersion == 7) {
+          await db.execute('DROP TABLE IF EXISTS app_locale');
+        }
       },
     ),
   );
@@ -72,25 +77,6 @@ class LocalStore {
     await (await _database).insert('appearance', {
       'id': 1,
       'palette': name,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  static Future<void> accountSyncAndLanguage(Database db) async {
-    await db.execute(
-      "CREATE TABLE app_locale (id INTEGER PRIMARY KEY CHECK(id=1), language TEXT NOT NULL CHECK(language IN ('fa','en')))",
-    );
-    // Formerly private checkpoints stay local until the reader opens that translation again.
-    await db.execute('DROP TABLE IF EXISTS sync_options');
-  }
-
-  Future<String> language() async =>
-      (await (await _database).query('app_locale')).firstOrNull?['language']
-          as String? ??
-      'fa';
-  Future<void> setLanguage(String language) async {
-    await (await _database).insert('app_locale', {
-      'id': 1,
-      'language': language,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 

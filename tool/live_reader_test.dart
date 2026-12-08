@@ -128,5 +128,26 @@ void main() {
     expect((await guest.get(discussion))['my_reaction'], isNull);
     await reopened.client.put<Json>('reactions', data: {...pick, 'emoji': ''});
     expect((await signed.get(discussion))['my_reaction'], isNull);
+
+    final directory = await guest.get('novels/${novel.id}/groups');
+    final groups = (directory['data'] as List).cast<Json>();
+    final choice = groups.last;
+    await signed.client.put<Json>(
+      'account/group-preferences',
+      data: {
+        'previous': [],
+        'ids': [choice['id']],
+      },
+    );
+    expect(
+      (await reopened.get('account/group-preferences'))['data'][0]['id'],
+      choice['id'],
+    );
+    expect(
+      (await reopened.chapters(novel.id, 1)).items.first.groupId,
+      choice['id'],
+    );
+    final hits = await guest.get('groups', query: {'q': choice['name']});
+    expect(hits['data'][0]['id'], choice['id']);
   });
 }
