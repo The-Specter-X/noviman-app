@@ -112,7 +112,8 @@ if __name__ == "__main__":
     click("این فصل را خواندم")
     time.sleep(1)
     assert_saved(2)
-    adb("install", "-r", sys.argv[2], timeout=360)
+    # Stage the full replacement before asking the package manager to update.
+    adb("install", "--no-streaming", "-r", sys.argv[2], timeout=360)
     launch()
     assert_saved(8)
     adb("uninstall", PACKAGE)
