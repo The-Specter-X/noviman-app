@@ -40,7 +40,15 @@ def fill(index, value):
     x, y, right, bottom = map(int, re.findall(r"\d+", fields[index].get("bounds")))
     adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
     adb("shell", "input", "text", value)
-    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+    for attempt in range(3):
+        try:
+            keyboard = adb("shell", "dumpsys", "-t", "15", "input_method", timeout=20)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 2:
+                raise
+            time.sleep(1)
+    if b"mInputShown=true" in keyboard:
         adb("shell", "input", "keyevent", "4")
 
 

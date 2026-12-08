@@ -15,7 +15,8 @@ from xml.etree import ElementTree
 PACKAGE = "ir.noviman.reader.debug"
 TITLE = "مسیر ستاره‌ها A12"
 TEXT = "این یک متن آزمایشی برای خواندن است."
-NOVEL = dict(id=1, title=TITLE, author="نویمَن", synopsis=TEXT,
+SYNOPSIS = "خلاصه اثر آزمایشی"
+NOVEL = dict(id=1, title=TITLE, author="نویمَن", synopsis=SYNOPSIS,
              genres=["آزمایشی"], cover=1, chapters=1)
 VARIANT = dict(id=1, number=1, group_id=1, group="ماه‌نویس", title="گذرگاه",
                price=0, owned=False)
@@ -75,7 +76,15 @@ def click(label):
 def launch():
     adb("shell", "am", "start", "-n", PACKAGE + "/io.flutter.embedding.android.FlutterActivity")
     click(TITLE)
+    wait_for_label(SYNOPSIS)
+    # On small screens and at larger font sizes only the edge of the chapter
+    # row may be visible. Scroll it away from Android's navigation bar.
+    sizes = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size").decode())
+    width, height = map(int, sizes[-1])
+    adb("shell", "input", "swipe", str(width // 2), str(height * 3 // 4),
+        str(width // 2), str(height // 3), "400")
     click("گذرگاه")
+    wait_for_label(TEXT)
 
 
 def assert_saved(expected_version):
@@ -98,20 +107,18 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 8000), Catalog)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("reverse", "tcp:8000", "tcp:8000")
-    adb("install", sys.argv[1])
+    adb("install", sys.argv[1], timeout=360)
     launch()
     click("این فصل را خواندم")
     time.sleep(1)
     assert_saved(2)
-    adb("install", "-r", sys.argv[2])
+    adb("install", "-r", sys.argv[2], timeout=360)
     launch()
-    wait_for_label(TEXT)
     assert_saved(8)
     adb("uninstall", PACKAGE)
-    adb("install", sys.argv[2])
+    adb("install", sys.argv[2], timeout=360)
     adb("shell", "settings", "put", "system", "font_scale", "1.3")
     launch()
-    wait_for_label(TEXT)
     output=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "reader-qualification"
     output.mkdir(exist_ok=True)
     (output / "reader.png").write_bytes(adb("exec-out","screencap","-p"))
