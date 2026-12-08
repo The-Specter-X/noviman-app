@@ -79,7 +79,7 @@ Future<void> startCheckout(
       builder: (ctx) => AlertDialog(
         title: Text('ادامه در مرورگر'),
         content: Text(
-          '${label}\nموجودی شما · ${persianNumber(wallet['balance'])} سکه\nپرداخت نهایی است.',
+          '$label\nموجودی شما · ${persianNumber(wallet['balance'])} سکه\nپرداخت نهایی است.',
         ),
         actions: [
           TextButton(

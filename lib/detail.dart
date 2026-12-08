@@ -209,8 +209,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
             selected,
             local: session.id != null,
           );
-      if (mounted && session.owner == owner)
+      if (mounted && session.owner == owner) {
         setState(() => preferred = selected);
+      }
     } catch (e) {
       if (mounted) {
         if (session.id == null) setState(() => preferred = selected);
@@ -240,6 +241,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
 
   Future<Variant?> chooseTranslation(List<Variant> choices) {
     var query = '';
+    String normalized(String name) => name
+        .replaceAll('ي', 'ی')
+        .replaceAll('ك', 'ک')
+        .replaceAll('‌', ' ')
+        .toLowerCase()
+        .trim();
     final ordered = seriesOrder(choices);
     return showModalBottomSheet<Variant>(
       context: context,
@@ -248,35 +255,42 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       showDragHandle: true,
       builder: (sheet) => StatefulBuilder(
         builder: (ctx, change) {
-          final found = ordered.where((v) => v.group.contains(query)).toList();
-          return FractionallySizedBox(
-            heightFactor: .70,
-            child: Column(
-              children: [
-                Text(
-                  'انتخاب مترجم فصل ${persianNumber(choices.first.number)}',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: TextField(
-                    onChanged: (v) => change(() => query = v.trim()),
-                    decoration: const InputDecoration(
-                      hintText: 'جست‌وجوی نام گروه',
+          final found = ordered
+              .where((v) => normalized(v.group).contains(query))
+              .toList();
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: FractionallySizedBox(
+              heightFactor: .70,
+              child: Column(
+                children: [
+                  Text(
+                    'انتخاب مترجم فصل ${persianNumber(choices.first.number)}',
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: TextField(
+                      onChanged: (v) => change(() => query = normalized(v)),
+                      decoration: const InputDecoration(
+                        hintText: 'جست‌وجوی نام گروه',
+                      ),
                     ),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final v in found)
-                        variantTile(v, () => Navigator.pop(sheet, v)),
-                      if (found.isEmpty)
-                        const ListTile(title: Text('گروهی پیدا نشد.')),
-                    ],
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        for (final v in found)
+                          variantTile(v, () => Navigator.pop(sheet, v)),
+                        if (found.isEmpty)
+                          const ListTile(title: Text('گروهی پیدا نشد.')),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },

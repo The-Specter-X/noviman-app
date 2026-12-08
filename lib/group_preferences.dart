@@ -29,13 +29,16 @@ Future<TranslationGroup?> pickGroup(
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: true,
-  builder: (_) => FractionallySizedBox(
-    heightFactor: .82,
-    child: GroupDirectory(
-      api: api,
-      series: series,
-      selected: selected,
-      alreadyRanked: alreadyRanked,
+  builder: (sheet) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+    child: FractionallySizedBox(
+      heightFactor: .82,
+      child: GroupDirectory(
+        api: api,
+        series: series,
+        selected: selected,
+        alreadyRanked: alreadyRanked,
+      ),
     ),
   ),
 );
