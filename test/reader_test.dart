@@ -302,7 +302,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.positions[2]?.complete, true);
       api.online = false;
-      await tester.ensureVisible(find.text('ترجمه 2'));
+      await tester.scrollUntilVisible(
+        find.text('ترجمه 2'),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('ترجمه 2'));
       await tester.pumpAndSettle();
