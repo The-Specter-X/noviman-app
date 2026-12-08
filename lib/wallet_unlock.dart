@@ -1,11 +1,10 @@
-import 'ui_text.dart';
-
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'features.dart' show operationId;
 import 'session.dart';
+import 'ui_text.dart';
 
 Future<Variant?> unlockTranslation(
   BuildContext context,
@@ -21,44 +20,31 @@ Future<Variant?> unlockTranslation(
       context.mounted && !cancel.isCancelled && session.api == api;
   final quote = await api.get(path);
   if (!current()) return null;
-  if (quote['translation'] != item.id) {
+  if (quote['translation'] != item.id)
     throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
-  }
-  var price = quote['price'] as int, balance = quote['balance'] as int;
+  final price = quote['price'] as int;
+  var balance = quote['balance'] as int;
   if (quote['owned'] == true || price == 0) return Variant.granted(item, price);
   var automatic =
-      nextFrom != null && quote['auto_unlock'] == true && price == item.price;
+      nextFrom != null && quote['auto_unlock'] == true && balance >= price;
   while (current()) {
-    if (balance < price) {
-      throw const ApiProblem('موجودی سکه برای این ترجمه کافی نیست.');
-    }
     if (!automatic) {
       if (!context.mounted) return null;
       final accepted = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(ui(context, 'باز کردن فصل')),
+          title: const Text('این فصل پولی است'),
           content: Text(
-            ui(
-              context,
-              'فصل {0} · {1}\n{2}\nهزینه: {3} سکه · موجودی: {4} سکه',
-              [
-                uiNumber(context, item.number),
-                item.group,
-                item.title,
-                uiNumber(context, price),
-                uiNumber(context, balance),
-              ],
-            ),
+            'فصل ${persianNumber(item.number)} · ${item.group}\n${item.title}\nهزینه: ${persianNumber(price)} سکه · موجودی: ${persianNumber(balance)} سکه',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: Text(ui(context, 'انصراف')),
+              child: const Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(ui(context, 'خرید با سکه')),
+              child: const Text('خرید با سکه'),
             ),
           ],
         ),
@@ -76,23 +62,20 @@ Future<Variant?> unlockTranslation(
       },
     )).data!;
     if (!current()) return null;
-    if (result['translation'] != item.id) {
+    if (result['translation'] != item.id)
       throw const ApiProblem('ترجمهٔ انتخابی تغییر کرده است.');
+    if (result['state'] == 'completed' || result['state'] == 'owned')
+      return Variant.granted(item, result['price'] as int);
+    if (automatic &&
+        (result['state'] == 'confirmation_required' ||
+            result['state'] == 'insufficient')) {
+      automatic = false;
+      balance = result['balance'] as int;
+      continue;
     }
-    switch (result['state']) {
-      case 'owned':
-      case 'completed':
-        return Variant.granted(item, result['price'] as int);
-      case 'confirmation_required':
-      case 'price_changed':
-        price = result['price'] as int;
-        balance = result['balance'] as int;
-        automatic = false;
-      case 'insufficient':
-        throw const ApiProblem('موجودی سکه برای این ترجمه کافی نیست.');
-      default:
-        throw const ApiProblem('وضعیت خرید قابل بررسی نیست.');
-    }
+    if (result['state'] == 'insufficient')
+      throw const ApiProblem('موجودی سکه برای این ترجمه کافی نیست.');
+    throw const ApiProblem('خرید انجام نشد. اطلاعات فصل را به‌روزرسانی کنید.');
   }
   return null;
 }

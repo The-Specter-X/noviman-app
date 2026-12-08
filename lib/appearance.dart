@@ -2,8 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
+import 'group_preferences.dart';
 import 'api.dart';
-import 'ui_text.dart';
 
 enum ReaderPalette {
   dark('تیره', Color(0xFFAD9AE2), Color(0xFF14121B), Brightness.dark),
@@ -46,22 +46,28 @@ ThemeData readerTheme([ReaderPalette palette = ReaderPalette.dark]) {
   );
 }
 
-final languageProvider = FutureProvider<Locale>(
-  (ref) async => Locale(await ref.watch(storeProvider).language()),
-);
-
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    appBar: AppBar(title: Text(ui(context, 'تنظیمات'))),
+    appBar: AppBar(title: Text('تنظیمات')),
     body: SafeArea(
       child: ListView(
         children: [
-          const LanguageTile(),
           const AppearanceTile(),
-          if (ref.watch(sessionProvider).id != null)
+          if (ref.watch(sessionProvider).id != null) ...[
+            ListTile(
+              leading: const Icon(Icons.groups_outlined),
+              title: const Text('اولویت گروه‌های ترجمه'),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      RankedGroupsScreen(api: ref.read(sessionProvider).api),
+                ),
+              ),
+            ),
             ReaderSettings(key: ValueKey(ref.watch(sessionProvider).owner)),
+          ],
         ],
       ),
     ),
@@ -76,8 +82,8 @@ class AppearanceTile extends ConsumerWidget {
     final current = ref.watch(paletteProvider).value ?? ReaderPalette.dark;
     return ListTile(
       leading: const Icon(Icons.palette_outlined),
-      title: Text(ui(context, 'پوستهٔ برنامه')),
-      subtitle: Text(ui(context, current.label)),
+      title: Text('پوستهٔ برنامه'),
+      subtitle: Text(current.label),
       onTap: () async {
         final selected = await showModalBottomSheet<ReaderPalette>(
           context: context,
@@ -93,7 +99,7 @@ class AppearanceTile extends ConsumerWidget {
                         backgroundColor: p.surface,
                         child: Icon(Icons.palette_outlined, color: p.seed),
                       ),
-                      title: Text(ui(context, p.label)),
+                      title: Text(p.label),
                       selected: p == current,
                       trailing: p == current ? const Icon(Icons.check) : null,
                       onTap: () => Navigator.pop(sheet, p),
@@ -111,56 +117,8 @@ class AppearanceTile extends ConsumerWidget {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(
-                  ui(context, 'ذخیرهٔ پوسته انجام نشد. دوباره تلاش کنید.'),
-                ),
+                content: Text('ذخیرهٔ پوسته انجام نشد. دوباره تلاش کنید.'),
               ),
-            );
-          }
-        }
-      },
-    );
-  }
-}
-
-class LanguageTile extends ConsumerWidget {
-  const LanguageTile({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final current = Localizations.localeOf(context).languageCode;
-    return ListTile(
-      leading: const Icon(Icons.language),
-      title: Text(ui(context, 'زبان')),
-      subtitle: Text(ui(context, current == 'en' ? 'English' : 'فارسی')),
-      onTap: () async {
-        final value = await showModalBottomSheet<String>(
-          context: context,
-          showDragHandle: true,
-          builder: (sheet) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final choice in {'fa': 'فارسی', 'en': 'English'}.entries)
-                  ListTile(
-                    title: Text(choice.value),
-                    selected: current == choice.key,
-                    trailing: current == choice.key
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () => Navigator.pop(sheet, choice.key),
-                  ),
-              ],
-            ),
-          ),
-        );
-        if (value == null || !context.mounted || value == current) return;
-        try {
-          await ref.read(storeProvider).setLanguage(value);
-          if (context.mounted) ref.invalidate(languageProvider);
-        } catch (e) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(ui(context, 'ذخیرهٔ زبان انجام نشد.'))),
             );
           }
         }
@@ -210,8 +168,8 @@ class _ReaderSettingsState extends ConsumerState<ReaderSettings> {
   Widget toggle(String key, String title, [String? subtitle]) => SwitchListTile(
     key: ValueKey(key),
     value: settings![key] == true,
-    title: Text(ui(context, title)),
-    subtitle: subtitle == null ? null : Text(ui(context, subtitle)),
+    title: Text(title),
+    subtitle: subtitle == null ? null : Text(subtitle),
     onChanged: busy ? null : (v) => refresh(key, v),
   );
   @override
@@ -223,10 +181,10 @@ class _ReaderSettingsState extends ConsumerState<ReaderSettings> {
         const Center(child: CircularProgressIndicator()),
       if (error != null)
         ListTile(
-          title: Text(ui(context, error!)),
+          title: Text(error!),
           trailing: TextButton(
             onPressed: busy ? null : refresh,
-            child: Text(ui(context, 'تلاش دوباره')),
+            child: Text('تلاش دوباره'),
           ),
         ),
       if (settings != null) ...[
@@ -239,7 +197,7 @@ class _ReaderSettingsState extends ConsumerState<ReaderSettings> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Text(
-            ui(context, 'اعلان‌های صندوق پیام'),
+            'اعلان‌های صندوق پیام',
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),

@@ -54,7 +54,7 @@ class _BootstrapState extends State<Bootstrap> {
       return MaterialApp(
         theme: readerTheme(),
         locale: const Locale('fa'),
-        supportedLocales: const [Locale('fa'), Locale('en')],
+        supportedLocales: const [Locale('fa')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Scaffold(
           body: Center(
@@ -111,8 +111,8 @@ class _ReaderAppState extends ConsumerState<ReaderApp> {
     restorationScopeId: 'noviman-${widget.owner}',
     debugShowCheckedModeBanner: false,
     theme: readerTheme(ref.watch(paletteProvider).value ?? ReaderPalette.dark),
-    locale: ref.watch(languageProvider).value ?? const Locale('fa'),
-    supportedLocales: const [Locale('fa'), Locale('en')],
+    locale: const Locale('fa'),
+    supportedLocales: const [Locale('fa')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
   );
 }

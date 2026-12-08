@@ -1,6 +1,6 @@
 # نویمَن · Noviman for Android
 
-Noviman is a Flutter reader with Persian and English interfaces for the [Noviman Go backend](https://github.com/The-Specter-X/noviman-go). Readers can browse novels and segmented comics, compare translations, keep bookmarks and reading progress, and participate in discussions. The website and app share the same accounts and translation entitlements. Readers can purchase translations with existing wallet coins. External wallet top-ups are disabled on the preview server.
+Noviman is a Flutter reader with a Persian interface for the [Noviman Go backend](https://github.com/The-Specter-X/noviman-go). Readers can browse novels and segmented comics, compare translations, keep bookmarks and reading progress, and participate in discussions. The website and app share the same accounts and translation entitlements. Readers can purchase translations with existing wallet coins. External wallet top-ups are disabled on the preview server.
 
 ## Install on a phone
 
@@ -50,7 +50,7 @@ flutter run --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
 
 The [Go routes](https://github.com/The-Specter-X/noviman-go/blob/main/internal/noviman/routes.go) define the API. Catalog lists return `data` and `more`. A valid device token identifies a signed-in reader. The server checks the selected translation before returning content or private comic segments. Logout clears local credentials, and online logout also revokes the device token. Accounts can view prior purchases and their wallet in the preview.
 
-SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 7 migrates older installations in place. Opening an admitted translation marks just that translation as read. Continue reading restores the last opened translation and its position. Signed-in device changes sync automatically and retry after reconnection. Guest history stays on the device. Settings include Persian and English, four palettes, account inbox categories and optional one-tap next-chapter purchases. Purchases spend existing wallet coins and default to confirmation. Reading text and group posts keep their original language. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
+SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 8 migrates older installations in place. Opening an admitted translation marks just that translation as read. Continue reading restores the last opened translation and its position. Signed-in device changes sync automatically and retry after reconnection. Guest history stays on the device. Settings include ranked translation groups, four palettes, account inbox categories and optional one-tap next-chapter purchases. Purchases spend existing wallet coins and default to confirmation. Reading text and group posts keep their original language. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
 
 On Linux install `libsqlite3-dev` for the storage migration test. Run the last command against a disposable seeded Go server on loopback.
 
