@@ -1,0 +1,72 @@
+name: Android 7 upgrade of the exact preview artifacts
+on:
+  push:
+    branches: [qualify-apk-upgrade-24-0.2.7]
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILD_RUN: '48053773300'
+  SOURCE_COMMIT: '810a420be24284eeabea9698194a7023f32eacbc'
+jobs:
+  device-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24]
+    steps:
+      - name: Check the release source for both Android artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | jq -e --arg sha "$SOURCE_COMMIT" '.head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/android.yml"'
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: reader-update-baseline
+          path: previous
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: noviman-usb-preview
+          path: current
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;36.0.0
+          cmdline-tools-version: '14742923'
+      - name: Sign both installations with one temporary test identity
+        shell: bash
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/update.p12" -storepass local-test -keypass local-test -alias qual -dname CN=Emulator -keyalg RSA -keysize 2048 -validity 2
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for apk in previous/baseline.apk current/app-debug.apk; do
+            "$signer" sign --ks "$RUNNER_TEMP/update.p12" --ks-pass pass:local-test --out "$RUNNER_TEMP/$(basename "$apk")" "$apk"
+          done
+      - name: Make room for emulator system images and userdata
+        shell: bash
+        run: |
+          # These disposable runners install prebuilt APKs. Both compiler
+          # toolchains belong to the runner image and are unused by the AVD.
+          df -h "$HOME"
+          sudo rm -rf -- "${ANDROID_HOME:?}/ndk" /usr/share/dotnet
+          df -h "$HOME"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 tool/device_upgrade.py "$RUNNER_TEMP/baseline.apk" "$RUNNER_TEMP/app-debug.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader-qualification-api-${{ matrix.api }}
+          path: ${{ runner.temp }}/reader-qualification
