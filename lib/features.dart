@@ -326,7 +326,7 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
     }
   }
 
-  Future<void> compose({int? reply, bool review = false, int? report}) async {
+  Future<void> compose({int? reply, bool review = false}) async {
     if (session.id == null) {
       message(context, 'برای ارسال وارد حساب شوید.');
       return;
@@ -335,19 +335,11 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
       context: context,
       builder: (_) => ComposeDialog(
         subject: false,
-        attachment: thread && report == null,
-        title: report != null
-            ? 'گزارش دیدگاه'
-            : review
-            ? 'نوشتن نقد'
-            : 'نوشتن دیدگاه',
+        attachment: thread,
+        title: review ? 'نوشتن نقد' : 'نوشتن دیدگاه',
       ),
     );
     if (draft == null || !mounted) return;
-    if (report != null) {
-      await post('comments/$report/report', {'reason': draft.body});
-      return;
-    }
     await act(() async {
       final data = <String, dynamic>{
         'body': draft.body,
@@ -605,7 +597,8 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
                   ),
                 IconButton(
                   tooltip: 'گزارش',
-                  onPressed: () => compose(report: id),
+                  onPressed: () =>
+                      reportContent(context, session, id, series: false),
                   icon: const Icon(Icons.flag_outlined),
                 ),
               ],
@@ -960,6 +953,42 @@ class _CommentImageState extends State<CommentImage> {
   );
 }
 
+Future<void> reportContent(
+  BuildContext context,
+  Session session,
+  int id, {
+  required bool series,
+}) async {
+  if (session.id == null) {
+    message(context, 'برای ثبت گزارش وارد حساب شوید.');
+    return;
+  }
+  final api = session.api;
+  final target = series ? 'novels' : 'comments';
+  final result = await showDialog<ComposeResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => ComposeDialog(
+      title: series ? 'گزارش اثر' : 'گزارش دیدگاه',
+      attachment: false,
+      subject: false,
+      report: true,
+      send: (draft) async {
+        if (api != session.api || !context.mounted) {
+          throw const ApiProblem('حساب تغییر کرد. دوباره وارد شوید.');
+        }
+        await api.client.post<void>(
+          '$target/$id/report',
+          data: {'reason': draft.body},
+        );
+      },
+    ),
+  );
+  if (result != null && context.mounted && session.api == api) {
+    message(context, 'گزارش برای بررسی ثبت شد.');
+  }
+}
+
 class ComposeResult {
   ComposeResult(this.body, this.subject, this.spoiler, this.file);
   final String body, subject;
@@ -973,10 +1002,11 @@ class ComposeDialog extends StatefulWidget {
     required this.title,
     required this.subject,
     required this.attachment,
+    this.report = false,
     this.send,
   });
   final String title;
-  final bool subject, attachment;
+  final bool subject, attachment, report;
   final Future<void> Function(ComposeResult)? send;
   @override
   State<ComposeDialog> createState() => _ComposeDialogState();
@@ -1047,10 +1077,11 @@ class _ComposeDialogState extends State<ComposeDialog> {
                 ),
               ),
             FieldLabel(
-              'متن',
+              widget.report ? 'دلیل گزارش' : 'متن',
               child: TextField(
                 enabled: !sending,
                 controller: body,
+                maxLength: widget.report ? 500 : null,
                 minLines: 2,
                 maxLines: 5,
               ),

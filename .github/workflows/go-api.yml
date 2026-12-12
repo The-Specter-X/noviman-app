@@ -6,25 +6,22 @@ on:
 permissions:
   contents: read
 jobs:
-  access:
-    runs-on: ubuntu-latest
-    outputs:
-      enabled: ${{ steps.access.outputs.enabled }}
-    steps:
-      - id: access
-        env:
-          HOST_TOKEN: ${{ secrets.NOVIMAN_HOST_READ_TOKEN }}
-        run: |
-          if [[ -n "$HOST_TOKEN" ]]; then
-            echo enabled=true >> "$GITHUB_OUTPUT"
-          else
-            echo enabled=false >> "$GITHUB_OUTPUT"
-            echo 'The private Go checkout needs NOVIMAN_HOST_READ_TOKEN. The README includes the local integration command.' >> "$GITHUB_STEP_SUMMARY"
-          fi
   integration:
-    needs: access
-    if: needs.access.outputs.enabled == 'true'
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: noviman
+          POSTGRES_PASSWORD: ci-local
+          POSTGRES_DB: noviman_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U noviman -d noviman_test"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NOVIMAN_DSN: postgresql://noviman:ci-local@127.0.0.1:5432/noviman_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +30,6 @@ jobs:
         with:
           repository: The-Specter-X/noviman-go
           path: backend
-          token: ${{ secrets.NOVIMAN_HOST_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -46,6 +42,7 @@ jobs:
       - working-directory: backend
         run: |
           go build -trimpath -o "$RUNNER_TEMP/noviman" ./cmd/noviman
+          "$RUNNER_TEMP/noviman" migrate
           "$RUNNER_TEMP/noviman" seed-demo
           "$RUNNER_TEMP/noviman" serve > "$RUNNER_TEMP/noviman.log" 2>&1 &
           server=$!
