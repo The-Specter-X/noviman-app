@@ -4,7 +4,7 @@ Noviman is a Flutter reader with a Persian interface for the [Noviman Go backend
 
 ## Accounts
 
-Use 3–30 English letters, digits or underscores for a username. New passwords must contain 10–128 visible ASCII characters, including an uppercase letter, a lowercase letter, a digit and a symbol. The server enforces these rules. Readers can sign in with a username or email address. Changing the email requires the current password and takes effect immediately. Email ownership is unverified and email recovery is unavailable. Staff enroll a TOTP app on the website and use the website for every sign-in.
+Use 3–30 English letters, digits or underscores for a username. Passwords must contain 10–128 visible ASCII characters, including an uppercase letter, a lowercase letter, a digit and a symbol. The server enforces these rules. Readers can sign in with a username or email address. Changing the email requires the current password and takes effect immediately. Email ownership is unverified and email recovery is unavailable. Staff enroll a TOTP app on the website and use the website for every sign-in.
 
 ## Install on a phone
 
@@ -14,7 +14,7 @@ The release-mode phone preview uses the package `ir.noviman.reader.preview`. And
 
 ## Run a local Go server
 
-From a checkout of [noviman-go](https://github.com/The-Specter-X/noviman-go), use the Go version in its `go.mod` and PostgreSQL 17 with the pg_trgm extension available. For a disposable local preview, run these commands.
+From a checkout of [noviman-go](https://github.com/The-Specter-X/noviman-go), use the Go version in its `go.mod` and PostgreSQL 17, 18 or 19 with the pg_trgm extension available. For a disposable local preview, run these commands.
 
 ```sh
 go build -trimpath -o noviman ./cmd/noviman
@@ -26,7 +26,7 @@ export NOVIMAN_DSN="postgresql:///noviman_preview?host=/var/run/postgresql"
 ./noviman serve
 ```
 
-The default server listens on `127.0.0.1:8000`. The optional demo commands create sample data in a new local database. For a database from the previous release, follow the [PostgreSQL cutover guide](https://github.com/The-Specter-X/noviman-go/blob/main/docs/postgresql.md) first. Existing device sessions expire at cutover. Sign out and back in to resume sync.
+The default server listens on `127.0.0.1:8000`. The optional demo commands create sample data in a new local database. This preview requires a [fresh PostgreSQL database](https://github.com/The-Specter-X/noviman-go/blob/main/docs/postgresql.md). Keep the old test database separate. Previous accounts, purchases and device sessions do not transfer. Before reusing the same server address with a fresh database, clear the preview app’s storage on test devices to prevent old bookmarks or unsynced reading progress from being applied to reused account IDs. This deletes device-only data, including guest history. Ordinary app updates against the same database preserve local data.
 
 ## Develop the Android app
 
@@ -74,7 +74,7 @@ Signed-in readers can report series and individual comments. A report stays edit
 
 ## Private comic delivery
 
-The API can return IP-bound, expiring Parspack HTTPS links for prepared panels. The app downloads those directly with a separate HTTP client that has no account token and follows no redirects. After an expired link or network change, the app requests one fresh batch from the API and checks the chapter revision and panel identities. The signing key and upload credentials stay off the phone. Chapters served from the Go server use its authenticated segment endpoint.
+The API can return IP-bound, expiring [Parspack HTTPS links](https://github.com/The-Specter-X/noviman-go/blob/main/docs/parspack.md) for prepared panels. The app downloads those directly with a separate HTTP client that has no account token and follows no redirects. After an expired link or network change, the app requests one fresh batch from the API and checks the chapter revision and panel identities. The signing key and upload credentials stay off the phone. Chapters served from the Go server use its authenticated segment endpoint.
 
 ## Signed updates
 
