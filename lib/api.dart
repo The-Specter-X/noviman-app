@@ -26,7 +26,8 @@ Uri apiOrigin(String value, {required bool debug}) {
 
 class Novel {
   Novel.from(Json data)
-    : id = data['id'] as int,
+    : comic = data['format'] == 'comic',
+      id = data['id'] as int,
       title = data['title'] as String,
       author = data['author'] as String,
       synopsis = data['synopsis'] as String,
@@ -34,6 +35,7 @@ class Novel {
       cover = data['cover'] as int,
       chapters = data['chapters'] as int;
   final int id, cover, chapters;
+  final bool comic;
   final String title, author, synopsis;
   final List<String> genres;
 }
@@ -87,12 +89,26 @@ class Panel {
       id = j['id'] as int,
       width = j['width'] as int,
       height = j['height'] as int {
-    if (width < 1 || height < 1 || width * height > 16000000) {
+    if (id <= 0 || width < 1 || width > 1080 || height < 1 || height > 1600) {
       throw const ApiProblem('ابعاد تصویر معتبر نیست.');
     }
   }
   final int id, width, height;
   final Uri? url;
+
+  // Match the Go importer. A panel ID is the saved position for comics.
+  static List<Panel> manifest(List<dynamic> entries) {
+    if (entries.length > 2000) {
+      throw const ApiProblem('تعداد تصویرهای فصل معتبر نیست.');
+    }
+    final panels = entries.cast<Json>().map(Panel.from).toList(growable: false);
+    if (panels.isNotEmpty &&
+        (panels.map((p) => p.id).toSet().length != panels.length ||
+            panels.any((p) => p.url?.origin != panels.first.url?.origin))) {
+      throw const ApiProblem('فهرست تصویرهای فصل معتبر نیست.');
+    }
+    return panels;
+  }
 }
 
 class Chapter {
@@ -152,10 +168,7 @@ class Api {
       'translations/${chapter.variant.id}/segments/${chapter.revision}/links',
       cancel: token,
     );
-    final renewed = (data['segments'] as List)
-        .cast<Json>()
-        .map(Panel.from)
-        .toList();
+    final renewed = Panel.manifest(data['segments'] as List);
     if (data['revision'] != chapter.revision ||
         renewed.length != chapter.segments.length) {
       throw const ApiProblem('نسخهٔ فصل تغییر کرده است.');
@@ -192,8 +205,17 @@ class Api {
     );
   }
 
-  Future<BookPage<Novel>> novels(String query, int page) async => BookPage(
-    await _json('novels', query: {'q': query, 'page': page}),
+  Future<BookPage<Novel>> novels(
+    String query,
+    int page, {
+    Json filters = const {},
+    CancelToken? cancel,
+  }) async => BookPage(
+    await _json(
+      'novels',
+      query: {...filters, 'q': query, 'page': page},
+      cancel: cancel,
+    ),
     Novel.from,
   );
   Future<BookPage<Variant>> chapters(int novel, int page) async => BookPage(
@@ -209,9 +231,7 @@ class Api {
     if (json['id'] != variant.id) {
       throw const ApiProblem('نسخهٔ فصل تغییر کرده است.');
     }
-    final segments =
-        (json['segments'] as List?)?.cast<Json>().map(Panel.from).toList() ??
-        <Panel>[];
+    final segments = Panel.manifest((json['segments'] as List?) ?? const []);
     return Chapter(
       variant,
       json['revision'] as int,

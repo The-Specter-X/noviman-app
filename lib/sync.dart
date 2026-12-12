@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'local_store.dart';
 import 'session.dart';
@@ -39,10 +39,32 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
     final intent = session.guestBookmark;
     session.guestBookmark = null;
     if (intent != null && intent.expires.isAfter(DateTime.now())) {
-      store.setBookmark(owner, intent.novel, true, null).then((_) => flush());
+      saveIntent(intent.novel);
     } else {
       flush();
     }
+  }
+
+  Future<void> saveIntent(int novel) async {
+    try {
+      final row = await store.bookmark(owner, novel);
+      // Selecting a bookmark as a guest must not reset an account's translator.
+      if (session.owner != owner || !mounted) return;
+      final data = row?['dirty'] == 1
+          ? row!
+          : await session.api.get('novels/$novel/bookmark');
+      if (session.owner != owner || !mounted) return;
+      await store.setBookmark(owner, novel, true, data['group_id'] as int?);
+    } catch (_) {
+      if (mounted && session.owner == owner) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ذخیرهٔ نشان انجام نشد. دوباره تلاش کنید.'),
+          ),
+        );
+      }
+    }
+    await flush();
   }
 
   Future<void> flush() async {

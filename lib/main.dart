@@ -7,8 +7,9 @@ import 'api.dart';
 import 'appearance.dart';
 
 import 'catalog.dart';
+import 'common_widgets.dart';
 import 'detail.dart';
-import 'media.dart';
+import 'comic_session.dart';
 import 'sync.dart';
 import 'session.dart';
 
@@ -44,10 +45,8 @@ class _BootstrapState extends State<Bootstrap> {
           overrides: [sessionProvider.overrideWithValue(session)],
           child: ListenableBuilder(
             listenable: session,
-            builder: (context, _) => ForegroundSync(
-              key: ValueKey(session.owner),
-              child: ReaderApp(owner: session.owner),
-            ),
+            builder: (context, _) =>
+                ReaderApp(key: ValueKey(session.owner), owner: session.owner),
           ),
         );
       }
@@ -108,6 +107,7 @@ class _ReaderAppState extends ConsumerState<ReaderApp> {
   Widget build(BuildContext context) => MaterialApp.router(
     title: 'نویمَن',
     routerConfig: routes,
+    builder: (_, child) => ForegroundSync(child: child!),
     restorationScopeId: 'noviman-${widget.owner}',
     debugShowCheckedModeBanner: false,
     theme: readerTheme(ref.watch(paletteProvider).value ?? ReaderPalette.dark),

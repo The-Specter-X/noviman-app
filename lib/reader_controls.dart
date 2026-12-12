@@ -10,52 +10,116 @@ class ReaderControls extends StatelessWidget {
   });
   final VoidCallback? previous, next, comments;
   final bool nextLocked;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    child: Row(
-      textDirection: TextDirection.ltr,
-      children: [
-        Flexible(
-          flex: 3,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: comments,
-              icon: const Icon(Icons.chat_bubble_outline, size: 18),
-              label: Text('کامنت ها'),
-            ),
-          ),
-        ),
-        Expanded(
-          flex: 6,
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Tooltip(
-                message: 'فصل قبل',
-                child: TextButton.icon(
-                  onPressed: previous,
-                  icon: const Icon(Icons.chevron_left),
-                  label: Text('قبلی'),
-                ),
-              ),
-              Tooltip(
-                message: nextLocked ? 'فصل بعد · قفل' : 'فصل بعد',
-                child: TextButton.icon(
-                  onPressed: next,
-                  icon: Icon(
-                    nextLocked ? Icons.lock_outline : Icons.chevron_right,
-                    size: 20,
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: colors.surfaceContainer,
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked =
+                  constraints.maxWidth < 345 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 16;
+              Widget action(
+                String label,
+                IconData icon,
+                VoidCallback? press, {
+                bool highlight = false,
+              }) {
+                final active = highlight && press != null;
+                final color = press == null
+                    ? colors.onSurface.withValues(alpha: .42)
+                    : active
+                    ? colors.onPrimary
+                    : colors.primary;
+                final symbol = Icon(icon, size: 20, color: color);
+                final text = Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelLarge!
+                      .copyWith(color: color),
+                );
+                final radius = BorderRadius.circular(14);
+                return Semantics(
+                  button: true,
+                  enabled: press != null,
+                  child: Material(
+                    color: active ? colors.primary : Colors.transparent,
+                    borderRadius: radius,
+                    child: InkWell(
+                      onTap: press,
+                      borderRadius: radius,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Center(
+                          heightFactor: 1,
+                          child: stacked
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [symbol, text],
+                                )
+                              : Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    symbol,
+                                    const SizedBox(width: 6),
+                                    Flexible(child: text),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
                   ),
-                  label: Text('بعدی'),
+                );
+              }
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Row(
+                  textDirection: TextDirection.ltr,
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: action(
+                        'کامنت ها',
+                        Icons.chat_bubble_outline,
+                        comments,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: Tooltip(
+                        message: nextLocked ? 'فصل بعد · قفل' : 'فصل بعد',
+                        child: action(
+                          'بعدی',
+                          nextLocked ? Icons.lock_outline : Icons.chevron_right,
+                          next,
+                          highlight: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: Tooltip(
+                        message: 'فصل قبل',
+                        child: action('قبلی', Icons.chevron_left, previous),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              );
+            },
           ),
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

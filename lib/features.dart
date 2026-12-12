@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'field_label.dart';
-import 'catalog.dart' show Cover, Notice;
+import 'common_widgets.dart';
 import 'session.dart';
 import 'reactions.dart';
 import 'ui_text.dart';
@@ -926,6 +926,7 @@ class _CommentImageState extends State<CommentImage> {
         return Image.memory(
           snap.requireData,
           height: 144,
+          cacheHeight: (144 * MediaQuery.devicePixelRatioOf(context)).round(),
           fit: BoxFit.contain,
           errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
         );

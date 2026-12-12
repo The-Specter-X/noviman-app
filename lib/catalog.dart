@@ -6,77 +6,19 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import 'api.dart';
+import 'catalog_controller.dart';
+import 'design.dart';
 import 'field_label.dart';
 
 import 'package:dio/dio.dart';
 
-import 'media.dart';
+import 'common_widgets.dart';
 import 'features.dart';
 import 'account_form.dart';
 import 'appearance.dart';
 import 'filters.dart';
 
-import 'dart:typed_data';
-
 import 'session.dart';
-
-class Notice extends StatelessWidget {
-  const Notice(this.message, this.retry, {super.key});
-  final String message;
-  final VoidCallback retry;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(20),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(message, textAlign: TextAlign.center),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: retry,
-          icon: const Icon(Icons.refresh),
-          label: Text('تلاش دوباره'),
-        ),
-      ],
-    ),
-  );
-}
-
-class Cover extends ConsumerStatefulWidget {
-  const Cover(this.number, {super.key});
-  final int number;
-  @override
-  ConsumerState<Cover> createState() => _CoverState();
-}
-
-class _CoverState extends ConsumerState<Cover> {
-  late Future<Uint8List> bytes = load();
-  Future<Uint8List> load() =>
-      CoverCache.read(ref.read(sessionProvider).origin, widget.number);
-  @override
-  void didUpdateWidget(Cover old) {
-    super.didUpdateWidget(old);
-    if (old.number != widget.number) bytes = load();
-  }
-
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(8),
-    child: ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-      child: FutureBuilder(
-        future: bytes,
-        builder: (context, snap) => snap.hasData
-            ? SvgPicture.memory(
-                snap.requireData,
-                fit: BoxFit.cover,
-                excludeFromSemantics: true,
-              )
-            : const Center(child: Icon(Icons.menu_book)),
-      ),
-    ),
-  );
-}
 
 class CatalogScreen extends ConsumerStatefulWidget {
   const CatalogScreen({super.key});
@@ -86,80 +28,52 @@ class CatalogScreen extends ConsumerStatefulWidget {
 
 class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   final search = TextEditingController();
-  final novels = <Novel>[];
-  int generation = 0, page = 0;
-  bool busy = true, more = false;
-  String query = '';
-  Json filters = {};
-  Object? error;
+  final scroll = ScrollController();
+  late final CatalogController catalog;
+
   @override
   void initState() {
     super.initState();
-    load(reset: true);
+    catalog = CatalogController(ref.read(sessionProvider).api);
+    catalog.refresh();
   }
 
   @override
   void dispose() {
+    catalog.dispose();
     search.dispose();
+    scroll.dispose();
     super.dispose();
   }
 
-  Future<void> load({bool reset = false}) async {
-    if (!reset && busy) return;
+  Future<void> submit([Json? filters]) {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    return catalog.search(search.text, filters ?? catalog.filters);
+  }
+
+  Future<void> refresh() {
     final session = ref.read(sessionProvider);
-    if (reset && session.id != null) {
-      ref.read(storeProvider).changes.add(session.owner);
-    }
-    final request = ++generation;
-    if (reset) {
-      page = 0;
-      novels.clear();
-      query = search.text.trim();
-      more = false;
-    }
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final api = ref.read(sessionProvider).api;
-      final data = filters.isEmpty
-          ? await api.novels(query, page + 1)
-          : BookPage(
-              await api.get(
-                'novels',
-                query: {...filters, 'q': query, 'page': page + 1},
-              ),
-              Novel.from,
-            );
-      if (!mounted || request != generation) return;
-      setState(() {
-        novels.addAll(data.items);
-        page++;
-        more = data.more;
-        busy = false;
-      });
-    } catch (e) {
-      if (mounted && request == generation) {
-        setState(() {
-          error = e;
-          busy = false;
-        });
-      }
-    }
+    if (session.id != null) ref.read(storeProvider).changes.add(session.owner);
+    return catalog.refresh();
+  }
+
+  Future<void> filter() async {
+    final result = await Navigator.of(context).push<Json>(
+      MaterialPageRoute(builder: (_) => Filters(catalog.api, catalog.filters)),
+    );
+    if (mounted && result != null) await submit(result);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final session = ref.watch(sessionProvider);
     return Scaffold(
       drawer: Drawer(
         child: SafeArea(
           child: ListView(
             children: [
-              ListTile(
-                title: Text('نویمَن', style: theme.textTheme.headlineSmall),
-              ),
+              ListTile(title: const Wordmark()),
               for (final entry in [
                 ('انتشارهای تازه', 'releases', Icons.new_releases_outlined),
                 ('رتبه‌بندی', 'rankings', Icons.leaderboard_outlined),
@@ -200,140 +114,346 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         ),
       ),
       appBar: AppBar(
-        title: Text('نویمَن'),
+        title: const Wordmark(),
         actions: [
           IconButton(
-            tooltip: 'فیلتر و ترتیب',
-            icon: Icon(filters.isEmpty ? Icons.tune : Icons.filter_alt),
-            onPressed: () async {
-              final result = await Navigator.of(context).push<Json>(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      Filters(ref.read(sessionProvider).api, filters),
-                ),
-              );
-              if (mounted && result != null) {
-                filters = result;
-                load(reset: true);
-              }
-            },
+            tooltip: 'تنظیمات',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => pushScreen(context, const SettingsPage()),
           ),
           IconButton(
             tooltip: 'حساب کاربری',
             onPressed: () => context.push('/account'),
-            icon: const Icon(Icons.account_circle_outlined),
+            icon: session.name == null
+                ? const Icon(Icons.account_circle_outlined)
+                : CircleAvatar(
+                    radius: 15,
+                    backgroundColor: colors.primaryContainer,
+                    child: Text(
+                      session.name!.characters.first.toUpperCase(),
+                      style: TextStyle(
+                        color: colors.onPrimaryContainer,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () => load(reset: true),
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                sliver: SliverToBoxAdapter(
-                  child: TextField(
-                    controller: search,
-                    maxLength: 120,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => load(reset: true),
-                    decoration: InputDecoration(
-                      hintText: 'جست‌وجوی رمان یا نویسنده',
-                      counterText: '',
-                      prefixIcon: IconButton(
-                        tooltip: 'جست‌وجو',
-                        icon: const Icon(Icons.search),
-                        onPressed: () => load(reset: true),
-                      ),
-                      suffixIcon: IconButton(
-                        tooltip: 'پاک کردن جست‌وجو',
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          search.clear();
-                          load(reset: true);
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 10,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    query.isEmpty ? 'تازه‌های رمان' : 'نتایج جست‌وجو',
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                ),
-              ),
-              SliverList.builder(
-                itemCount: novels.length,
-                itemBuilder: (context, i) {
-                  final n = novels[i];
-                  return Card(
-                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => context.push('/novels/${n.id}', extra: n),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 66,
-                              height: 94,
-                              child: Cover(n.cover),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920),
+            child: ListenableBuilder(
+              listenable: catalog,
+              builder: (context, _) {
+                final featured = catalog.browsing && catalog.items.isNotEmpty;
+                final start = featured ? 1 : 0;
+                return RefreshIndicator(
+                  onRefresh: refresh,
+                  child: CustomScrollView(
+                    controller: scroll,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      if (session.expired)
+                        SliverToBoxAdapter(
+                          child: ListTile(
+                            leading: const Icon(Icons.lock_clock_outlined),
+                            title: const Text('نشست شما پایان یافته است.'),
+                            trailing: TextButton(
+                              onPressed: () => context.push('/account'),
+                              child: const Text('ورود دوباره'),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    n.title,
-                                    style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: search,
+                                  maxLength: 120,
+                                  textInputAction: TextInputAction.search,
+                                  onSubmitted: (_) => submit(),
+                                  decoration: InputDecoration(
+                                    hintText: 'جست‌وجوی اثر یا نویسنده',
+                                    counterText: '',
+                                    prefixIcon: IconButton(
+                                      tooltip: 'جست‌وجو',
+                                      icon: const Icon(Icons.search_rounded),
+                                      onPressed: () => submit(),
+                                    ),
+                                    suffixIcon: ValueListenableBuilder(
+                                      valueListenable: search,
+                                      builder: (context, value, _) =>
+                                          value.text.isEmpty
+                                          ? const SizedBox.shrink()
+                                          : IconButton(
+                                              tooltip: 'پاک کردن جست‌وجو',
+                                              icon: const Icon(Icons.close),
+                                              onPressed: () {
+                                                search.clear();
+                                                submit();
+                                              },
+                                            ),
+                                    ),
                                   ),
-                                  Text(n.author),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '${persianNumber(n.chapters)} فصل',
-                                    style: theme.textTheme.labelMedium,
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
-                            const Icon(Icons.chevron_right),
-                          ],
+                              const SizedBox(width: 10),
+                              IconButton.filled(
+                                icon: Icon(
+                                  catalog.filters.isEmpty
+                                      ? Icons.tune_rounded
+                                      : Icons.filter_alt,
+                                ),
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(52, 52),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                ),
+                                tooltip: 'فیلتر و ترتیب',
+                                onPressed: filter,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                      if (featured)
+                        SliverToBoxAdapter(
+                          child: _Spotlight(catalog.items.first),
+                        ),
+                      if (!catalog.browsing || catalog.items.length > start)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+                            child: SectionTitle(
+                              catalog.browsing
+                                  ? 'تازه‌های کتابخانه'
+                                  : 'نتایج جست‌وجو',
+                            ),
+                          ),
+                        ),
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverList.builder(
+                          itemCount: catalog.items.length - start,
+                          itemBuilder: (context, i) {
+                            final n = catalog.items[start + i];
+                            return _CatalogBook(n, key: ValueKey(n.id));
+                          },
+                        ),
+                      ),
+                      SliverToBoxAdapter(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: catalog.busy
+                                ? const CircularProgressIndicator()
+                                : catalog.error != null
+                                ? Notice(problem(catalog.error), catalog.retry)
+                                : catalog.more
+                                ? OutlinedButton(
+                                    onPressed: catalog.next,
+                                    child: const Text('آثار بیشتر'),
+                                  )
+                                : catalog.items.isEmpty
+                                ? const Text('اثری پیدا نشد.')
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Spotlight extends StatelessWidget {
+  const _Spotlight(this.novel);
+  final Novel novel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Material(
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(23),
+        color: colors.surfaceContainer,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: SvgPicture.asset(
+                  'assets/nightfall.svg',
+                  fit: BoxFit.cover,
+                  alignment: const Alignment(-.7, 0),
+                ),
               ),
-              SliverToBoxAdapter(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: busy
-                        ? const CircularProgressIndicator()
-                        : error != null
-                        ? Notice(problem(error), load)
-                        : more
-                        ? OutlinedButton(
-                            onPressed: load,
-                            child: Text('رمان‌های بیشتر'),
-                          )
-                        : novels.isEmpty
-                        ? Text('رمانی پیدا نشد.')
-                        : const SizedBox.shrink(),
+            ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      colors.surfaceContainer.withValues(alpha: .02),
+                      colors.surfaceContainer.withValues(alpha: .93),
+                      colors.surfaceContainer,
+                    ],
+                    stops: const [0.19, .56, 1],
                   ),
                 ),
               ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(18),
+              child: FractionallySizedBox(
+                alignment: Alignment.centerRight,
+                widthFactor: .61,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      novel.comic ? 'کمیک تازه' : 'تازه‌ترین انتشار',
+                      style: theme.textTheme.labelLarge!.copyWith(
+                        color: colors.secondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      novel.title,
+                      style: theme.textTheme.headlineSmall!.copyWith(
+                        height: 1.45,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      novel.author,
+                      style: TextStyle(color: colors.onSurfaceVariant),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.auto_stories_outlined,
+                          color: colors.primary,
+                          size: 19,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'مشاهدهٔ اثر',
+                            style: theme.textTheme.labelLarge!.copyWith(
+                              color: colors.primary,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right,
+                          color: colors.primary,
+                          size: 18,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () =>
+                      context.push('/novels/${novel.id}', extra: novel),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CatalogBook extends StatelessWidget {
+  const _CatalogBook(this.novel, {super.key});
+  final Novel novel;
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), c = t.colorScheme;
+    return Card(
+      child: InkWell(
+        onTap: () => context.push('/novels/${novel.id}', extra: novel),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              SizedBox(width: 68, height: 96, child: Cover(novel.cover)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      novel.title,
+                      style: t.textTheme.titleMedium,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      novel.author,
+                      style: t.textTheme.bodyMedium!.copyWith(
+                        color: c.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 9),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '${persianNumber(novel.chapters)} فصل',
+                          style: t.textTheme.labelLarge!.copyWith(
+                            color: c.primary,
+                          ),
+                        ),
+                        if (novel.comic || novel.genres.isNotEmpty)
+                          Text(
+                            novel.comic ? 'کمیک' : novel.genres.first,
+                            style: t.textTheme.labelMedium!.copyWith(
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, color: c.onSurfaceVariant, size: 20),
             ],
           ),
         ),
@@ -416,6 +536,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
           padding: const EdgeInsets.all(24),
           children: [
             if (s.id == null) ...[
+              const Center(child: Wordmark()),
+              const SizedBox(height: 22),
               FieldLabel(
                 'نام کاربری یا ایمیل',
                 child: TextField(

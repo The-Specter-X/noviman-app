@@ -46,6 +46,21 @@ flutter run --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
 
 `NOVIMAN_ORIGIN` is a **build-time** setting. Supply the HTTPS origin alone, without `/api/v1`. Release builds default to `https://medisonjan.ir`. Device tokens go only to the configured origin. The HTTP client disables redirects and requests public covers separately from authenticated API requests.
 
+## Appearance
+
+Open **تنظیمات** and choose **پوستهٔ برنامه** to preview or switch themes without signing in. The selection is device-wide and survives a normal update. The original dark, light, navy and purple slots now use the redesigned palettes.
+
+| Palette | Designed for |
+| --- | --- |
+| شبِ اطلس | Default dark ink, mint and gold |
+| کاغذ و جوهر | Warm paper with terracotta accents |
+| ساحل نیلی | Deep blue with ice-blue accents |
+| ارغوان | Plum with rose and lavender |
+| باغِ باران | Light sage and forest green |
+| کسوف | Black with amber accents |
+
+The [Android architecture review](docs/android-review.md) explains the reading, sync and storage boundaries, remaining risks and the next engineering priorities.
+
 ## Try the reader
 
 1. On the local demo server, search for **شهر آخرین ستاره‌ها**. Open a free translation of chapters 1–3.
@@ -57,7 +72,7 @@ flutter run --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
 
 The [Go routes](https://github.com/The-Specter-X/noviman-go/blob/main/internal/noviman/routes.go) define the API. Catalog lists return `data` and `more`. A valid device token identifies a signed-in reader. The server checks the selected translation before returning content or private comic segments. Logout clears local credentials, and online logout also revokes the device token. Accounts can view prior purchases and their wallet in the preview.
 
-SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 8 migrates older installations in place. Opening an admitted translation marks just that translation as read. Continue reading restores the last opened translation and its position. Signed-in device changes sync automatically and retry after reconnection. Guest history stays on the device. Settings include ranked translation groups, four palettes, account inbox categories and optional one-tap next-chapter purchases. Purchases spend existing wallet coins and default to confirmation. Reading text and group posts keep their original language. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
+SQLite stores per-origin, per-account bookmarks, reading anchors and pending nonfinancial sync operations. Schema version 8 migrates older installations in place. Opening an admitted translation marks just that translation as read. Continue reading restores the last opened translation and its position. Signed-in device changes sync automatically and retry after reconnection. Guest history stays on the device. Settings include ranked translation groups, six palettes, account inbox categories and optional one-tap next-chapter purchases. Purchases spend existing wallet coins and default to confirmation. Reading text and group posts keep their original language. Secure storage holds device tokens. Each chapter opens online. Text and temporarily downloaded comic segments are scoped to the reading session.
 
 On Linux install `libsqlite3-dev` for the storage migration test. Run the last command against a disposable seeded Go server on loopback.
 

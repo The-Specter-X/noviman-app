@@ -6,7 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/api.dart';
 import 'package:noviman/local_store.dart';
-import 'package:noviman/media.dart';
+import 'package:noviman/comic_session.dart';
+import 'package:noviman/cover_cache.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class PositionApi extends Api {
@@ -158,6 +159,25 @@ void main() {
     expect(await read(), svg);
     expect(hits, 3);
   });
+  test('comic manifests respect Go import limits and stable panel IDs', () {
+    const valid = {'id': 42, 'width': 1080, 'height': 1600};
+    expect(Panel.manifest([valid]).single.id, 42);
+    for (final data in [
+      [
+        {...valid, 'width': 1081},
+      ],
+      [
+        {...valid, 'height': 1601},
+      ],
+      [valid, valid],
+      [
+        for (var i = 1; i <= 2001; i++) {...valid, 'id': i},
+      ],
+    ]) {
+      expect(() => Panel.manifest(data), throwsA(isA<ApiProblem>()));
+    }
+  });
+
   test('Parspack panels use isolated HTTPS and renew once on expiry', () async {
     const resource =
         'dl.example.test/comics/abc/1.webp?md5=0123456789012345678901&expires=';
@@ -271,11 +291,13 @@ void main() {
     final bytes = base64Decode(
       'UklGRkwAAABXRUJQVlA4IEAAAACwBQCdASpkAGQAPm02mUmkIyKhIKgAgA2JaW7hc+AAY2upvcReWAa6m9xF5YBrqb3EXlgGngAA/v+DYAAAAAAA',
     );
-    bool available = false;
+    bool available = false, oversized = false;
     http.listen((r) async {
       final id = int.parse(r.uri.pathSegments.last);
       hits.add(id);
-      if (id == 2 && !available) {
+      if (id == 2 && oversized) {
+        r.response.add(List.filled(8 * 1024 * 1024 + 1, 0));
+      } else if (id == 2 && !available) {
         r.response.statusCode = 503;
       } else {
         r.response.add(bytes);
@@ -312,9 +334,18 @@ void main() {
     expect(session.error, isNotNull);
     expect(session.received.keys, [0]);
     expect(await session.received[0]!.readAsBytes(), bytes);
+    oversized = true;
+    await session.fill();
+    expect((session.error as ApiProblem).message, contains('حجم'));
+    expect(session.received.keys, [0]);
+    expect(
+      session.directory.listSync().where((f) => f.path.endsWith('.part')),
+      isEmpty,
+    );
+    oversized = false;
     available = true;
     await session.fill();
-    expect(hits, [1, 2, 2, 3]);
+    expect(hits, [1, 2, 2, 2, 3]);
     expect(session.received, hasLength(3));
     await session.received[0]!.delete();
     await session.retry(0);

@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'ui_text.dart';
 import 'field_label.dart';
-import 'catalog.dart' show Notice;
+import 'common_widgets.dart';
 
 class Filters extends StatefulWidget {
   const Filters(this.api, this.current, {super.key});
@@ -15,6 +16,7 @@ class Filters extends StatefulWidget {
 class _FiltersState extends State<Filters> {
   late final Json values = Map.of(widget.current);
   late Future<Json> options = widget.api.get('filters');
+  String? minError;
   late final min = TextEditingController(text: values['min']?.toString() ?? '');
   @override
   void dispose() {
@@ -64,17 +66,24 @@ class _FiltersState extends State<Filters> {
               transitionDuration: const Duration(milliseconds: 100),
               pageBuilder: (overlay, _, _) {
                 final media = MediaQuery.of(overlay);
-                final height =
-                    (media.size.height -
-                            media.padding.bottom -
-                            media.viewInsets.bottom -
-                            field.bottom -
-                            8)
-                        .clamp(0.0, 288.0);
+                // Keep the first option under the field whenever it fits.
+                // With a landscape keyboard, slide the menu into the safe
+                // area instead of rendering a zero-height list.
+                final bottom =
+                    media.size.height -
+                    media.padding.bottom -
+                    media.viewInsets.bottom -
+                    4;
+                final minTop = media.padding.top + 4;
+                final top = (field.bottom + 4).clamp(
+                  minTop,
+                  (bottom - 144).clamp(minTop, double.infinity),
+                );
+                final height = (bottom - top).clamp(0.0, 288.0);
                 return Stack(
                   children: [
                     Positioned(
-                      top: field.bottom + 4,
+                      top: top,
                       left: field.left,
                       width: field.width,
                       child: Material(
@@ -188,7 +197,11 @@ class _FiltersState extends State<Filters> {
                         } else {
                           list.remove(g['id']);
                         }
-                        values['genre[]'] = list;
+                        if (list.isEmpty) {
+                          values.remove('genre[]');
+                        } else {
+                          values['genre[]'] = list;
+                        }
                       }),
                     ),
                 ],
@@ -198,6 +211,10 @@ class _FiltersState extends State<Filters> {
                 'حداقل تعداد فصل',
                 child: TextField(
                   controller: min,
+                  decoration: InputDecoration(errorText: minError),
+                  onChanged: (_) {
+                    if (minError != null) setState(() => minError = null);
+                  },
                   keyboardType: TextInputType.number,
                 ),
               ),
@@ -215,8 +232,14 @@ class _FiltersState extends State<Filters> {
               ),
               FilledButton(
                 onPressed: () {
-                  final n = int.tryParse(min.text);
-                  if (n == null || n < 1) {
+                  final n = chapterNumber(min.text);
+                  if (n == null && min.text.trim().isNotEmpty) {
+                    setState(
+                      () => minError = 'عددی از ۱ تا ۱۰۰٬۰۰۰ وارد کنید.',
+                    );
+                    return;
+                  }
+                  if (n == null) {
                     values.remove('min');
                   } else {
                     values['min'] = n;

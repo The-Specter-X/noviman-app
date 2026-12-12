@@ -71,6 +71,7 @@ class _ChapterReaderState extends State<ChapterReader>
   final scroll = ScrollController(keepScrollOffset: false),
       textKey = GlobalKey(),
       viewport = GlobalKey();
+  final progress = ValueNotifier<double>(0);
   late double font, spacing;
   late int offset, furthest;
   late final index = ParagraphIndex(widget.chapter.body);
@@ -110,21 +111,30 @@ class _ChapterReaderState extends State<ChapterReader>
       final p = paragraph;
       if (p != null && anchor > 0 && widget.chapter.body.isNotEmpty) {
         final index = anchor.clamp(0, widget.chapter.body.length - 1);
+        // Whole glyph boxes can be empty for part of a surrogate pair,
+        // a ligature or a paragraph break. Use the caret in that case.
         final boxes = p.getBoxesForSelection(
           TextSelection(baseOffset: index, extentOffset: index + 1),
         );
+        final lineTop = boxes.isNotEmpty
+            ? boxes.first.top
+            : p.getOffsetForCaret(TextPosition(offset: index), Rect.zero).dy;
         final box = viewport.currentContext?.findRenderObject() as RenderBox?;
-        if (box != null && boxes.isNotEmpty) {
-          final top = box
-              .globalToLocal(p.localToGlobal(Offset(0, boxes.first.top)))
-              .dy;
+        if (box != null && box.hasSize) {
+          final top = box.globalToLocal(p.localToGlobal(Offset(0, lineTop))).dy;
           scroll.jumpTo(
             (scroll.offset + top).clamp(0.0, scroll.position.maxScrollExtent),
           );
         }
       }
       restoring = false;
+      updateProgress();
     });
+  }
+
+  void updateProgress() {
+    final extent = scroll.position.maxScrollExtent;
+    progress.value = extent <= 0 ? 1 : (scroll.offset / extent).clamp(0, 1);
   }
 
   void moved() {
@@ -136,18 +146,16 @@ class _ChapterReaderState extends State<ChapterReader>
       box.localToGlobal(Offset(box.size.width - 25, 1)),
     );
     offset = scroll.offset <= 0 ? 0 : p.getPositionForOffset(local).offset;
-    final extent = scroll.position.maxScrollExtent;
-    final progress = extent == 0
-        ? 0
-        : (100 * scroll.offset / extent).round().clamp(0, 100);
-    if (progress > furthest) furthest = progress;
+    updateProgress();
+    final percent = (100 * progress.value).round();
+    if (percent > furthest) furthest = percent;
     checkpoint ??= Timer(const Duration(milliseconds: 500), () {
       checkpoint = null;
       save();
     });
   }
 
-  Future<void> save() async {
+  Future<void> save({bool exiting = false}) async {
     final state = (offset, furthest);
     if (state == lastWrite) return;
     lastWrite = state;
@@ -170,7 +178,9 @@ class _ChapterReaderState extends State<ChapterReader>
       );
     } catch (_) {
       if (lastWrite == state) lastWrite = null;
-      if (mounted && !storageError) setState(() => storageError = true);
+      if (!exiting && mounted && !storageError) {
+        setState(() => storageError = true);
+      }
     }
   }
 
@@ -195,7 +205,8 @@ class _ChapterReaderState extends State<ChapterReader>
   @override
   void dispose() {
     checkpoint?.cancel();
-    save();
+    save(exiting: true);
+    progress.dispose();
     WidgetsBinding.instance.removeObserver(this);
     scroll.dispose();
     super.dispose();
@@ -287,21 +298,37 @@ class _ChapterReaderState extends State<ChapterReader>
                   setState(() => controls = !controls);
                   afterLayout(anchor);
                 },
-                child: SizedBox.expand(
-                  key: viewport,
-                  child: SingleChildScrollView(
-                    controller: scroll,
-                    padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-                    child: Text(
-                      chapter.body,
-                      key: textKey,
-                      textDirection: TextDirection.rtl,
-                      style: TextStyle(fontSize: font, height: spacing),
+                behavior: HitTestBehavior.opaque,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 700),
+                    child: SizedBox.expand(
+                      key: viewport,
+                      child: SingleChildScrollView(
+                        controller: scroll,
+                        padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+                        child: Text(
+                          chapter.body,
+                          key: textKey,
+                          textDirection: TextDirection.rtl,
+                          style: TextStyle(fontSize: font, height: spacing),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+            if (controls)
+              ValueListenableBuilder<double>(
+                valueListenable: progress,
+                builder: (_, value, _) => LinearProgressIndicator(
+                  value: value,
+                  minHeight: 3,
+                  semanticsLabel: 'پیشرفت مطالعه',
+                  backgroundColor: Theme.of(context).colorScheme.outlineVariant,
+                ),
+              ),
             if (controls)
               ReaderControls(
                 nextLocked: widget.nextLocked,
