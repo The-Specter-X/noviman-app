@@ -7,13 +7,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'api.dart';
 import 'field_label.dart';
 import 'group_preferences.dart';
+import 'comic_session.dart';
+import 'design.dart';
 import 'media.dart';
+import 'reading_repository.dart';
 import 'features.dart';
 import 'wallet_unlock.dart';
 
 import 'package:go_router/go_router.dart';
 
-import 'catalog.dart';
+import 'common_widgets.dart';
 import 'reader.dart';
 import 'local_store.dart';
 import 'session.dart';
@@ -81,11 +84,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   }
 
   ComicSession? comic;
-  bool bookmarked = false, bookmarkReady = false;
+  bool bookmarked = false, bookmarkReady = false, savingBookmark = false;
   int? preferred, last;
   final variants = <Variant>[];
   final opened = <int>{};
-  int openedGeneration = 0, preferenceEdits = 0;
+  int openedGeneration = 0, preferenceEdits = 0, jumpRequest = 0;
   Chapter? active;
   Mark? mark;
   double font = 20, spacing = 1.9;
@@ -105,43 +108,43 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         store = ref.read(storeProvider),
         n = widget.novel.id;
     final generation = openedGeneration, edit = preferenceEdits;
+    final owner = s.owner, api = s.api;
     try {
-      final saved = await store.last(s.owner, n);
-      if (mounted && generation == openedGeneration) {
+      final saved = await store.last(owner, n);
+      if (mounted && api == s.api && generation == openedGeneration) {
         setState(() => last = saved);
       }
     } catch (_) {}
     try {
-      var row = await store.bookmark(s.owner, n);
+      var row = await store.bookmark(owner, n);
       if (s.id != null && row?['dirty'] != 1) {
         try {
-          final j = await s.api.get('novels/$n/bookmark');
-          if (!mounted) return;
+          final j = await api.get('novels/$n/bookmark');
+          if (!mounted || api != s.api) return;
           if (j['last_translation'] is int) {
             final localTime = last == null
                 ? 0
-                : await store.lastOpenedMillis(s.owner, last!);
+                : await store.lastOpenedMillis(owner, last!);
             if (mounted &&
                 generation == openedGeneration &&
                 (last == null ||
-                    (j['last_opened_ms'] as int? ?? 0) > localTime &&
-                        localTime > 0)) {
+                    (j['last_opened_ms'] as int? ?? 0) > localTime)) {
               setState(() => last = j['last_translation'] as int);
             }
           }
           await store.setBookmark(
-            s.owner,
+            owner,
             n,
             j['active'] == true,
             j['group_id'],
             local: false,
           );
-          row = await store.bookmark(s.owner, n);
+          row = await store.bookmark(owner, n);
         } catch (_) {
           if (row == null) rethrow;
         }
       }
-      if (mounted) {
+      if (mounted && api == s.api) {
         setState(() {
           bookmarked = row?['active'] == 1;
           if (edit == preferenceEdits) preferred = row?['group_id'] as int?;
@@ -166,8 +169,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
     if (!bookmarkReady) {
       await loadLibrary();
-      return;
+      if (!mounted || !bookmarkReady || s.id == null) return;
     }
+    if (savingBookmark) return;
+    setState(() => savingBookmark = true);
     final active = !bookmarked, g = preferred;
     try {
       await ref
@@ -176,15 +181,18 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       if (mounted) {
         setState(() {
           bookmarked = active;
-          preferred = g;
+          preferenceEdits++;
         });
       }
     } catch (e) {
       if (mounted) message(context, problem(e));
+    } finally {
+      if (mounted) setState(() => savingBookmark = false);
     }
   }
 
   Future<void> chooseSeriesGroup() async {
+    if (savingBookmark) return;
     final session = ref.read(sessionProvider), owner = session.owner;
     final choice = await pickGroup(
       context,
@@ -313,24 +321,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   }
 
   Future<void> jump({int? translation, bool restore = false}) async {
+    if (busy) return;
+    final request = ++jumpRequest;
     final number = translation == null
         ? await showDialog<int>(
             context: context,
-            builder: (ctx) => AlertDialog(
-              title: Text('رفتن به فصل'),
-              content: FieldLabel(
-                'شماره فصل',
-                child: TextField(
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  onSubmitted: (v) => Navigator.pop(ctx, int.tryParse(v)),
-                ),
-              ),
-            ),
+            builder: (_) => const _JumpPrompt(),
           )
         : null;
     if (!mounted || (number == null && translation == null)) return;
     try {
+      final start = openedGeneration;
       final data = await ref
           .read(sessionProvider)
           .api
@@ -341,7 +342,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                 : {'number': number},
           );
       final vs = BookPage(data, Variant.from).items;
-      if (!mounted) return;
+      if (!mounted ||
+          request != jumpRequest ||
+          busy ||
+          active != null ||
+          start != openedGeneration) {
+        return;
+      }
       final exact = vs
           .where(
             (v) => translation == null
@@ -357,6 +364,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         }
         return;
       }
+      if (translation != null && exact == null) {
+        message(context, 'این ترجمه دیگر در دسترس نیست.');
+        return;
+      }
       if (exact != null || vs.length == 1) {
         await open(exact ?? vs.first);
         return;
@@ -366,9 +377,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
         return;
       }
       final chosen = await chooseTranslation(vs);
-      if (chosen != null && mounted) await open(chosen);
+      if (chosen != null && mounted && request == jumpRequest) {
+        await open(chosen);
+      }
     } catch (e) {
-      if (mounted) message(context, problem(e));
+      if (mounted && request == jumpRequest) message(context, problem(e));
     }
   }
 
@@ -391,12 +404,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
           store = ref.read(storeProvider);
       final result = await session.api.chapters(widget.novel.id, page + 1);
       final ids = result.items.map((v) => v.id).toList();
-      final known = <int>{};
+      final known = <int>{
+        if (session.id != null)
+          ...result.items.where((v) => v.opened).map((v) => v.id),
+      };
       try {
         known.addAll(await store.openedOnDevice(session.owner, ids));
-        if (session.id != null) {
-          known.addAll(result.items.where((v) => v.opened).map((v) => v.id));
-        }
       } catch (_) {
         // A local history error must not prevent browsing an online catalog.
       }
@@ -427,7 +440,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   }
 
   Future<void> open(Variant v, {int? nextFrom}) async {
-    if (busy && v.locked) return;
+    if (busy) return;
+    ++jumpRequest;
     transfer?.cancel();
     final token = CancelToken();
     transfer = token;
@@ -458,46 +472,40 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
           });
         }
       }
-      final chapter = await api.read(v, token);
-      if (!mounted || token.isCancelled || s.owner != owner) return;
-      if (signed) {
-        try {
-          await store.applyPosition(owner, v.id, chapter.position);
-        } catch (_) {}
-      }
-      final saved = await store.read(owner, v.id);
-      final prefs = await store.preferences(owner);
-      if (!mounted || token.isCancelled) return;
-      ComicSession? next;
-      if (chapter.segments.isNotEmpty) {
-        final exact = chapter.revision == saved?.revision
-            ? chapter.segments.indexWhere((p) => p.id == saved?.offset)
-            : -1;
-        final first = exact >= 0
-            ? exact
-            : ((saved?.fraction ?? 0) * (chapter.segments.length - 1))
-                  .round()
-                  .clamp(0, chapter.segments.length - 1);
-        next = await ComicSession.open(api, chapter, first, token);
-      }
-      if (!mounted || token.isCancelled) {
-        next?.dispose();
+      final result = await ReadingRepository(
+        api,
+        store,
+        owner,
+      ).prepare(v, token);
+      if (result == null) return;
+      if (!mounted || token.isCancelled || s.api != api) {
+        result.comic?.dispose();
         return;
       }
+      final chapter = result.chapter;
       comic?.dispose();
-      comic = next;
+      comic = result.comic;
       setState(() {
         openedGeneration++;
         opened.add(v.id);
         last = v.id;
         restoredTranslation.value = v.id;
         active = chapter;
-        mark = saved;
-        font = prefs.font;
-        spacing = prefs.spacing;
+        mark = result.mark;
+        font = result.font;
+        spacing = result.spacing;
       });
       try {
-        await store.recordOpen(owner, widget.novel.id, v.id, chapter.revision);
+        await store.recordOpen(
+          owner,
+          widget.novel.id,
+          v.id,
+          chapter.revision,
+          resolved: result.mark,
+        );
+        if (result.localError && mounted && !token.isCancelled) {
+          message(context, 'بخشی از تنظیمات یا سابقهٔ مطالعه بازیابی نشد.');
+        }
       } catch (_) {
         if (mounted && !token.isCancelled) {
           message(context, 'ذخیرهٔ سابقهٔ خواندن روی دستگاه انجام نشد.');
@@ -526,7 +534,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
 
   Future<void> neighbor(bool forward) async {
     final current = active;
-    if (current == null || busy || loading) return;
+    if (current == null || busy) return;
     final choices = forward ? current.after : current.before;
     if (choices.isEmpty) return;
     final same = choices
@@ -555,28 +563,116 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     );
   }
 
-  Widget variantTile(Variant v, VoidCallback tap) => Material(
-    color: opened.contains(v.id)
-        ? Theme.of(context).colorScheme.primary.withValues(alpha: .07)
-        : Colors.transparent,
-    child: ListTile(
-      leading: v.locked
-          ? const Icon(Icons.lock_outline)
-          : opened.contains(v.id)
-          ? Icon(Icons.check_circle_outline, semanticLabel: 'خوانده شده')
-          : const Icon(Icons.menu_book_outlined),
-      title: Text(v.group),
-      subtitle: Text(v.title),
-      onTap: tap,
-      trailing: Text(
-        v.owned
-            ? 'خریداری‌شده'
-            : v.price == 0
-            ? 'رایگان'
-            : '${persianNumber(v.price)} سکه',
+  Widget variantTile(Variant v, VoidCallback tap, {bool discussion = false}) {
+    final theme = Theme.of(context), colors = theme.colorScheme;
+    final read = opened.contains(v.id);
+    final price = v.owned
+        ? 'خریداری‌شده'
+        : v.price == 0
+        ? 'رایگان'
+        : '${persianNumber(v.price)} سکه';
+    final tint = v.locked ? colors.secondary : colors.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+      child: Material(
+        color: read
+            ? Color.alphaBlend(
+                colors.primary.withValues(alpha: .07),
+                colors.surfaceContainer,
+              )
+            : colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: tap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      v.locked
+                          ? Icons.lock_outline
+                          : read
+                          ? Icons.check_circle_outline
+                          : Icons.menu_book_outlined,
+                      semanticLabel: v.locked
+                          ? 'قفل'
+                          : read
+                          ? 'خوانده شده'
+                          : null,
+                      color: read || v.locked ? tint : colors.onSurfaceVariant,
+                      size: 21,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(v.group, style: theme.textTheme.titleMedium),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: tint.withValues(alpha: .09),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  child: Text(
+                                    price,
+                                    style: theme.textTheme.labelMedium!
+                                        .copyWith(color: tint),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            v.title,
+                            style: TextStyle(color: colors.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right,
+                      color: colors.onSurfaceVariant,
+                      size: 20,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (discussion && !v.locked)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: () => comments(v),
+                  icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                  label: const Text('کامنت ها'),
+                ),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -616,12 +712,26 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                     onPrevious: previous ? () => neighbor(false) : null,
                     onNext: next ? () => neighbor(true) : null,
                     nextLocked: nextLocked(c),
-                    busy: busy || loading,
+                    busy: busy,
                   )
           : Scaffold(
               appBar: AppBar(
-                title: Text(n.title),
+                title: Text(
+                  '${n.comic ? 'کمیک' : 'رمان'} · ${persianNumber(n.chapters)} فصل',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 actions: [
+                  IconButton(
+                    tooltip: 'گزارش اثر',
+                    icon: const Icon(Icons.flag_outlined),
+                    onPressed: () => reportContent(
+                      context,
+                      ref.read(sessionProvider),
+                      n.id,
+                      series: true,
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'به‌روزرسانی ترجمه‌ها',
                     onPressed: refreshEntitlements,
@@ -629,7 +739,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                   ),
                   IconButton(
                     tooltip: 'نشان',
-                    onPressed: bookmark,
+                    onPressed: savingBookmark ? null : bookmark,
                     icon: Icon(
                       bookmarked ? Icons.bookmark : Icons.bookmark_outline,
                     ),
@@ -677,27 +787,20 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                               n.synopsis,
                               style: const TextStyle(height: 1.7),
                             ),
+                            const SizedBox(height: 12),
                             Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
                               children: [
                                 if (last != null)
-                                  TextButton.icon(
+                                  FilledButton.icon(
                                     onPressed: () => jump(translation: last),
                                     icon: const Icon(Icons.play_arrow),
                                     label: Text('ادامهٔ خواندن'),
                                   ),
-                                TextButton(
+                                OutlinedButton(
                                   onPressed: jump,
-                                  child: Text('رفتن به فصل'),
-                                ),
-                                TextButton.icon(
-                                  onPressed: () => reportContent(
-                                    context,
-                                    ref.read(sessionProvider),
-                                    n.id,
-                                    series: true,
-                                  ),
-                                  icon: const Icon(Icons.flag_outlined),
-                                  label: const Text('گزارش اثر'),
+                                  child: const Text('رفتن به فصل'),
                                 ),
                                 TextButton(
                                   onPressed: () => pushScreen(
@@ -718,11 +821,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                   ),
                               ],
                             ),
-                            const Divider(height: 36),
-                            Text(
-                              'فصل‌ها و ترجمه‌ها',
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
+                            const SizedBox(height: 18),
+                            const SectionTitle('فصل‌ها و ترجمه‌ها'),
                           ],
                         ),
                       ),
@@ -754,15 +854,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                       .titleMedium,
                                 ),
                               ),
-                            variantTile(v, () => open(v)),
-                            if (!v.locked)
-                              Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: TextButton(
-                                  onPressed: () => comments(v),
-                                  child: Text('کامنت ها'),
-                                ),
-                              ),
+                            variantTile(v, () => open(v), discussion: true),
                           ],
                         );
                       },
@@ -792,4 +884,55 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
             ),
     );
   }
+}
+
+class _JumpPrompt extends StatefulWidget {
+  const _JumpPrompt();
+  @override
+  State<_JumpPrompt> createState() => _JumpPromptState();
+}
+
+class _JumpPromptState extends State<_JumpPrompt> {
+  String input = '';
+  bool invalid = false;
+  void submit() {
+    final number = chapterNumber(input);
+    if (number == null) {
+      setState(() => invalid = true);
+    } else {
+      Navigator.pop(context, number);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('رفتن به فصل'),
+    content: FieldLabel(
+      'شماره فصل',
+      child: TextField(
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.go,
+        decoration: InputDecoration(
+          errorText: invalid ? 'عددی از ۱ تا ۱۰۰٬۰۰۰ وارد کنید.' : null,
+        ),
+        onChanged: (v) {
+          input = v;
+          if (invalid) setState(() => invalid = false);
+        },
+        onSubmitted: (v) {
+          input = v;
+          submit();
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('انصراف'),
+      ),
+      FilledButton(onPressed: submit, child: const Text('برو')),
+    ],
+  );
 }

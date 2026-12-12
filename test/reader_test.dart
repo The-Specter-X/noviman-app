@@ -82,8 +82,9 @@ class MemoryStore implements LocalStore {
     String owner,
     int novel,
     int translation,
-    int revision,
-  ) async {
+    int revision, {
+    Mark? resolved,
+  }) async {
     latest = translation;
     positions[translation] = Mark(revision, 0, 0, true);
   }

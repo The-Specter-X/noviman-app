@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'api.dart';
+import 'sync_queue.dart';
 
 import 'package:sqflite/sqflite.dart';
 
@@ -42,7 +43,6 @@ class LocalStore {
         await addParagraphs(db);
         await createAppearance(db);
         await addOpenTime(db);
-        await db.execute('DROP TABLE IF EXISTS sync_options');
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -127,14 +127,14 @@ class LocalStore {
       'CREATE TABLE recent (owner TEXT NOT NULL,novel INTEGER NOT NULL, translation INTEGER NOT NULL,PRIMARY KEY(owner,novel))',
     );
     await db.execute(
-      'CREATE TABLE sync_options (owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL)',
-    );
-    await db.execute(
       'CREATE TABLE bookmarks (owner TEXT NOT NULL, novel INTEGER NOT NULL, active INTEGER NOT NULL, group_id INTEGER, seq INTEGER NOT NULL, dirty INTEGER NOT NULL, PRIMARY KEY(owner,novel))',
     );
   }
 
-  Future<void> close() async => (await _database).close();
+  Future<void> close() async {
+    await changes.close();
+    await (await _database).close();
+  }
 
   Future<Mark?> read(String owner, int translation) async {
     final rows = await (await _database).query(
@@ -193,8 +193,9 @@ class LocalStore {
     String owner,
     int novel,
     int translation,
-    int revision,
-  ) async {
+    int revision, {
+    Mark? resolved,
+  }) async {
     final db = await _database;
     await db.transaction((txn) async {
       final ms = DateTime.now().millisecondsSinceEpoch;
@@ -202,10 +203,29 @@ class LocalStore {
         'INSERT OR IGNORE INTO marks(owner,translation,revision,offset,furthest,complete) VALUES(?,?,?,0,0,1)',
         [owner, translation, revision],
       );
+      // Commit the translated percentage/old revision in the same
+      // transaction as the open, before the sync queue can read it.
+      if (resolved != null && resolved.revision == revision) {
+        await txn.rawUpdate(
+          'UPDATE marks SET revision=?, offset=?, fraction=?, paragraph=NULL, text_column=NULL '
+          'WHERE owner=? AND translation=? AND revision<>?',
+          [
+            revision,
+            resolved.offset,
+            resolved.fraction,
+            owner,
+            translation,
+            revision,
+          ],
+        );
+      }
       final sync = !owner.endsWith('/guest');
       await txn.rawUpdate(
-        'UPDATE marks SET complete=1, opened_ms=?, dirty=max(dirty,?), seq=seq+1 WHERE owner=? AND translation=?',
-        [ms, sync ? 1 : 0, owner, translation],
+        // The web can supply a percentage without an Android revision. Never
+        // send revision zero or reinterpret a stale text offset as a panel ID.
+        'UPDATE marks SET complete=1, opened_ms=?, dirty=max(dirty,?), seq=seq+1, '
+        'revision=CASE WHEN revision=0 THEN ? ELSE revision END WHERE owner=? AND translation=?',
+        [ms, sync ? 1 : 0, revision, owner, translation],
       );
       await txn.insert('recent', {
         'owner': owner,
@@ -255,48 +275,16 @@ class LocalStore {
     if (local) changes.add(owner);
   }
 
+  final _queue = SyncQueue();
+
   Future<void> flush(String owner, Api api) async {
     if (owner.endsWith('/guest')) return;
-    final db = await _database;
-    final queued = await db.query(
-      'bookmarks',
-      where: 'owner=? AND dirty=1',
-      whereArgs: [owner],
+    await _queue.send(
+      owner,
+      api,
+      await _database,
+      (id, result, seq) => _accept(owner, id, result, expected: seq),
     );
-    for (final b in queued) {
-      await api.client.put<void>(
-        'novels/${b['novel']}/bookmark',
-        data: {'active': b['active'] == 1, 'group_id': b['group_id']},
-      );
-      await db.rawUpdate(
-        'UPDATE bookmarks SET dirty=0 WHERE owner=? AND novel=? AND seq=?',
-        [owner, b['novel'], b['seq']],
-      );
-    }
-    final marks = await db.query(
-      'marks',
-      where: 'owner=? AND dirty=1',
-      whereArgs: [owner],
-    );
-    for (final m in marks) {
-      final result = await api.position(m['translation'] as int, {
-        'base': m['base'],
-        if ((m['opened_ms'] as int) > 0) 'opened_ms': m['opened_ms'],
-        'paragraph': m['paragraph'],
-        'column': m['text_column'],
-        'offset': m['offset'],
-        'revision': m['revision'],
-        'fraction': m['fraction'],
-        'complete': m['complete'] == 1,
-        'furthest': m['furthest'],
-      });
-      await _accept(
-        owner,
-        m['translation'] as int,
-        result,
-        expected: m['seq'] as int,
-      );
-    }
   }
 
   Future<void> applyPosition(String owner, int id, Json? position) async {
@@ -327,7 +315,8 @@ class LocalStore {
         return;
       }
       // A web progress update can contain only a percentage. Keep the device anchor.
-      final preserveAnchor = old != null && r['revision'] == 0;
+      final preserveAnchor =
+          old != null && old['revision'] != 0 && r['revision'] == 0;
       await t.insert('marks', {
         'owner': owner,
         'translation': id,
