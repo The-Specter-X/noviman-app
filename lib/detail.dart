@@ -462,7 +462,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       if (!mounted || token.isCancelled || s.owner != owner) return;
       if (signed) {
         try {
-          await store.pull(owner, v.id, api);
+          await store.pull(owner, v.id, api, position: chapter.position);
         } catch (_) {}
       }
       final saved = await store.read(owner, v.id);
@@ -735,6 +735,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
                                 TextButton(
                                   onPressed: jump,
                                   child: Text('رفتن به فصل'),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => reportContent(
+                                    context,
+                                    ref.read(sessionProvider),
+                                    n.id,
+                                    series: true,
+                                  ),
+                                  icon: const Icon(Icons.flag_outlined),
+                                  label: const Text('گزارش اثر'),
                                 ),
                                 TextButton(
                                   onPressed: () => pushScreen(

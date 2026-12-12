@@ -10,16 +10,19 @@ The release-mode phone preview uses the package `ir.noviman.reader.preview`. And
 
 ## Run a local Go server
 
-From a checkout of [noviman-go](https://github.com/The-Specter-X/noviman-go), use the Go version in its `go.mod`. For a disposable local preview, run these commands.
+From a checkout of [noviman-go](https://github.com/The-Specter-X/noviman-go), use the Go version in its `go.mod` and PostgreSQL 17 with the pg_trgm extension available. For a disposable local preview, run these commands.
 
 ```sh
 go build -trimpath -o noviman ./cmd/noviman
+createdb noviman_preview
+export NOVIMAN_DSN="postgresql:///noviman_preview?host=/var/run/postgresql"
+./noviman migrate
 ./noviman seed-demo
 ./noviman demo-comic
 ./noviman serve
 ```
 
-The default server listens on `127.0.0.1:8000`. The optional demo commands create sample data in a new local database. For an existing deployment use `./noviman migrate` with its existing database and data directory. The backend repository documents MariaDB, proxy configuration, media import and production setup.
+The default server listens on `127.0.0.1:8000`. The optional demo commands create sample data in a new local database. For a database from the previous release, follow the [PostgreSQL cutover guide](https://github.com/The-Specter-X/noviman-go/blob/main/docs/postgresql.md) first. Existing device sessions expire at cutover. Sign out and back in to resume sync.
 
 ## Develop the Android app
 
@@ -61,14 +64,18 @@ flutter test
 flutter test tool/live_reader_test.dart --dart-define=NOVIMAN_TEST_ORIGIN=http://127.0.0.1:8000
 ```
 
-The Android workflow also checks an in-place upgrade and a fresh reinstall on API 24 and 35. The optional Go integration workflow uses a read-only `NOVIMAN_HOST_READ_TOKEN` with access to the private `noviman-go` repository. The local integration test needs only a running demo backend.
+The Android workflow also checks an in-place upgrade and a fresh reinstall on API 24 and 35. The Go integration workflow starts an isolated PostgreSQL service and tests against the public Go repository. The local integration test needs only a running demo backend.
+
+Verified readers can report series and individual comments. A report stays editable if submission fails. Staff sign-in and review tools are available on the website. Signed-in chapter responses include the current reading position. The app falls back to the position endpoint for older servers.
 
 ## Signed updates
 
 Keep the same application ID, signing key and a higher integer after the `+` in `pubspec.yaml` for every in-place update. The phone preview and production identities are separate. To sign a build, set `NOVIMAN_KEYSTORE` to the absolute path of its keystore, and set `NOVIMAN_STORE_PASSWORD`, `NOVIMAN_KEY_ALIAS` and `NOVIMAN_KEY_PASSWORD` in the build environment. Set `NOVIMAN_PHONE_PREVIEW=true` for the phone preview package.
 
 ```sh
-flutter build apk --release --dart-define=NOVIMAN_ORIGIN=https://medisonjan.ir
+# Add aapt and apksigner from Android SDK build-tools to PATH.
+# Set NOVIMAN_CERT_SHA256 to the production certificate digest from your records.
+bash tool/production_apk.sh
 ```
 
-Keep a private backup of the signing identity. Install a newer signed APK over the existing installation to preserve the local database. Uninstalling removes local app data.
+Generate the production identity once on a trusted offline machine. Keep two encrypted backups in separate locations, record the certificate SHA-256 fingerprint and test a restore before first public release. Verify each APK with `apksigner verify --print-certs` against that fingerprint. Never commit signing material or give the preview job a production key. Install a newer signed APK over the existing installation to preserve the local database. Uninstalling removes local app data.

@@ -80,9 +80,11 @@ class Chapter {
     this.revision,
     this.body, {
     this.segments = const [],
+    this.position,
     this.before,
     this.after,
   });
+  final Json? position;
   final List<Variant>? before, after;
   final List<Panel> segments;
   final Variant variant;
@@ -159,6 +161,7 @@ class Api {
       json['revision'] as int,
       segments.isEmpty ? json['body'] as String : '',
       segments: segments,
+      position: json['position'] as Json?,
       before: (json['neighbors']?['before'] as List?)
           ?.cast<Json>()
           .map(Variant.from)
@@ -241,6 +244,10 @@ String problem(Object? error) {
   if (error is ApiProblem) return error.message;
   if (error is DioException) {
     final payload = error.response?.data;
+    if (error.response?.statusCode == 403 &&
+        error.requestOptions.path == 'session') {
+      return 'برای ورود به حساب کارکنان از وب‌سایت استفاده کنید.';
+    }
     if (error.response?.statusCode == 403 &&
         payload is Map &&
         payload['message'] == 'ایمیل را تأیید کنید') {

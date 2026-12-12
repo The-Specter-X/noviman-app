@@ -12,9 +12,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 class PositionApi extends Api {
   PositionApi() : super(Uri.parse('https://test.invalid'));
   final sent = <Json>[];
+  int reads = 0;
   final started = Completer<void>(), release = Completer<void>();
   @override
   Future<Json> position(int id, Json? mark) async {
+    if (mark == null) reads++;
     if (mark != null) {
       sent.add(Map.of(mark));
       if (!started.isCompleted) {
@@ -34,6 +36,39 @@ class PositionApi extends Api {
 }
 
 void main() {
+  test(
+    'chapter positions avoid an extra request and keep unsent edits',
+    () async {
+      sqfliteFfiInit();
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final store = LocalStore(
+        factory: databaseFactoryFfi,
+        path: '${dir.path}/reader.db',
+      );
+      final api = PositionApi();
+      addTearDown(store.close);
+      addTearDown(api.close);
+      const owner = 'https://test.invalid/7';
+      final position = <String, dynamic>{
+        'base': 1,
+        'revision': 1,
+        'offset': 12,
+        'furthest': 20,
+        'fraction': .2,
+        'complete': false,
+      };
+      await store.pull(owner, 1, api, position: position);
+      expect((await store.read(owner, 1))?.offset, 12);
+      await store.save(owner, 1, const Mark(1, 58, 88, false, fraction: .88));
+      await store.pull(owner, 1, api, position: position);
+      expect((await store.read(owner, 1))?.offset, 58);
+      expect(api.reads, 0);
+      await store.pull(owner, 2, api);
+      expect(api.reads, 1);
+    },
+  );
+
   test('pending changes survive reopening, preserve a newer edit during upload, and automatically sync only the signed-in account', () async {
     sqfliteFfiInit();
     final dir = await Directory.systemTemp.createTemp();

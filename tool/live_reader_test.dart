@@ -31,6 +31,7 @@ void main() {
       1,
     )).items.firstWhere((c) => c.price == 0);
     expect((await guest.read(free, CancelToken())).body, isNotEmpty);
+    expect((await guest.read(free, CancelToken())).position, isNull);
     final credentials = await guest.login('reader', 'Noviman-demo-2026!');
     final signed = Api(origin, token: credentials['token'] as String);
     addTearDown(() async {
@@ -58,6 +59,13 @@ void main() {
         reopened.close();
       }
     });
+    final loaded = await reopened.read(free, CancelToken());
+    expect(loaded.position, isNotNull);
+    expect(loaded.position, await reopened.position(free.id, null));
+    await signed.client.post<void>(
+      'novels/${novel.id}/report',
+      data: {'reason': 'درخواست بررسی اثر'},
+    );
     final inbox = await reopened.get('tickets');
     expect((inbox['data'] as List).first['reference'], reference);
     final conversation = await reopened.get('tickets/$id');

@@ -34,6 +34,55 @@ class PaletteStore implements LocalStore {
 
 void main() {
   testWidgets(
+    'the report composer addresses only the chosen series or comment',
+    (tester) async {
+      final session = Session(Uri.parse('https://test.invalid'))..id = 43;
+      addTearDown(session.api.close);
+      final requests = <String>[];
+      session.api.client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requests.add(options.path);
+            expect(options.data, {'reason': 'بررسی محتوا'});
+            handler.resolve(
+              Response<void>(requestOptions: options, statusCode: 204),
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  for (final series in [true, false])
+                    TextButton(
+                      onPressed: () =>
+                          reportContent(context, session, 15, series: series),
+                      child: Text(series ? 'series' : 'comment'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      for (final target in ['series', 'comment']) {
+        await tester.tap(find.text(target));
+        await tester.pumpAndSettle();
+        expect(find.text('دلیل گزارش'), findsOneWidget);
+        expect(find.text('انتخاب تصویر'), findsNothing);
+        await tester.enterText(find.byType(TextField), 'بررسی محتوا');
+        await tester.tap(find.text('ارسال'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ComposeDialog), findsNothing);
+      }
+      expect(requests, ['novels/15/report', 'comments/15/report']);
+    },
+  );
+
+  testWidgets(
     'a confirmed ticket opens its thread, survives a stale list, and reopens from the server',
     (tester) async {
       final session = Session(Uri.parse('https://test.invalid'))..id = 7;
