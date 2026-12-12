@@ -299,9 +299,9 @@ class LocalStore {
     }
   }
 
-  Future<void> pull(String owner, int id, Api api, {Json? position}) async {
-    if (!owner.endsWith('/guest')) {
-      await _accept(owner, id, position ?? await api.position(id, null));
+  Future<void> applyPosition(String owner, int id, Json? position) async {
+    if (!owner.endsWith('/guest') && position != null) {
+      await _accept(owner, id, position);
     }
   }
 
@@ -326,7 +326,8 @@ class LocalStore {
       if (r['revision'] == 0 && r['furthest'] == 0 && r['complete'] != true) {
         return;
       }
-      final retainLegacy = old != null && r['revision'] == 0;
+      // A web progress update can contain only a percentage. Keep the device anchor.
+      final preserveAnchor = old != null && r['revision'] == 0;
       await t.insert('marks', {
         'owner': owner,
         'translation': id,
@@ -337,11 +338,11 @@ class LocalStore {
           1 << 53,
         ),
         'dirty': 0,
-        'revision': retainLegacy ? old['revision'] : r['revision'],
-        'offset': retainLegacy ? old['offset'] : r['offset'],
-        'fraction': retainLegacy ? old['fraction'] : r['fraction'],
-        'paragraph': retainLegacy ? old['paragraph'] : r['paragraph'],
-        'text_column': retainLegacy ? old['text_column'] : r['column'],
+        'revision': preserveAnchor ? old['revision'] : r['revision'],
+        'offset': preserveAnchor ? old['offset'] : r['offset'],
+        'fraction': preserveAnchor ? old['fraction'] : r['fraction'],
+        'paragraph': preserveAnchor ? old['paragraph'] : r['paragraph'],
+        'text_column': preserveAnchor ? old['text_column'] : r['column'],
         'furthest': ((old?['furthest'] as int?) ?? 0).clamp(
           r['furthest'] as int,
           100,

@@ -462,7 +462,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
       if (!mounted || token.isCancelled || s.owner != owner) return;
       if (signed) {
         try {
-          await store.pull(owner, v.id, api, position: chapter.position);
+          await store.applyPosition(owner, v.id, chapter.position);
         } catch (_) {}
       }
       final saved = await store.read(owner, v.id);
@@ -515,21 +515,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
     }
   }
 
-  List<Variant> neighbors(Chapter chapter, bool forward) {
-    final provided = forward ? chapter.after : chapter.before;
-    if (provided != null) return provided;
-    final numbers = variants.where(
-      (v) => forward
-          ? v.number > chapter.variant.number
-          : v.number < chapter.variant.number,
-    );
-    if (numbers.isEmpty) return [];
-    final nearest = forward ? numbers.first.number : numbers.last.number;
-    return numbers.where((v) => v.number == nearest).toList();
-  }
-
   bool nextLocked(Chapter chapter) {
-    final choices = neighbors(chapter, true);
+    final choices = chapter.after;
     final same = choices
         .where((v) => v.groupId == chapter.variant.groupId)
         .firstOrNull;
@@ -540,36 +527,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   Future<void> neighbor(bool forward) async {
     final current = active;
     if (current == null || busy || loading) return;
-    var candidates = neighbors(current, forward);
-    final provided = forward ? current.after : current.before;
-    if (provided == null && !variants.any((v) => v.id == current.variant.id)) {
-      try {
-        final json = await ref
-            .read(sessionProvider)
-            .api
-            .get(
-              'novels/${widget.novel.id}/chapters',
-              query: {(forward ? 'after' : 'before'): current.variant.number},
-            );
-        if (!mounted || active != current) return;
-        candidates = BookPage(json, Variant.from).items;
-      } catch (e) {
-        if (mounted) message(context, problem(e));
-        return;
-      }
-    } else if (provided == null && candidates.isEmpty && forward && more) {
-      await nextPage();
-      if (!mounted || active != current) return;
-      if (error != null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(problem(error))));
-        return;
-      }
-      candidates = neighbors(current, forward);
-    }
-    if (candidates.isEmpty) return;
-    final number = (forward ? candidates.first : candidates.last).number;
-    final choices = candidates.where((v) => v.number == number).toList();
+    final choices = forward ? current.after : current.before;
+    if (choices.isEmpty) return;
     final same = choices
         .where((v) => v.groupId == current.variant.groupId)
         .firstOrNull;
@@ -623,14 +582,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen>
   Widget build(BuildContext context) {
     final displayed = seriesOrder(variants);
     final n = widget.novel, c = active;
-    final previous =
-        c != null &&
-        (neighbors(c, false).isNotEmpty ||
-            c.before == null &&
-                !variants.any((v) => v.id == c.variant.id) &&
-                c.variant.number > 1);
-    final next =
-        c != null && (neighbors(c, true).isNotEmpty || c.after == null && more);
+    final previous = c != null && c.before.isNotEmpty;
+    final next = c != null && c.after.isNotEmpty;
     return PopScope(
       canPop: c == null,
       onPopInvokedWithResult: (popped, _) {

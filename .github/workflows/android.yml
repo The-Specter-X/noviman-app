@@ -26,7 +26,12 @@ jobs:
           cmdline-tools-version: '14742923'
           log-accepted-android-sdk-licenses: false
       - name: Prepare Android SDK
-        run: sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
       - run: sudo apt-get update -qq && sudo apt-get install -y libsqlite3-dev
       - run: flutter pub get --enforce-lockfile
       - name: Check Dart formatting
@@ -77,7 +82,12 @@ jobs:
           cmdline-tools-version: '14742923'
           log-accepted-android-sdk-licenses: false
       - name: Prepare Android SDK
-        run: sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+        run: |
+          for attempt in 1 2 3; do
+            if sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
       - run: flutter pub get --enforce-lockfile
       - name: Build the Go phone preview for offline signing
         env:
@@ -129,7 +139,11 @@ jobs:
       - name: Build the previous supported version
         if: steps.previous.outputs.cache-hit != 'true'
         run: |
-          sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          for attempt in 1 2 3; do
+            if sdkmanager 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
           flutter pub get --enforce-lockfile
           flutter build apk --debug --dart-define=NOVIMAN_ORIGIN=http://127.0.0.1:8000
           cp build/app/outputs/flutter-apk/app-debug.apk baseline.apk

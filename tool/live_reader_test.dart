@@ -46,10 +46,9 @@ void main() {
     final subject = 'پیگیری ${DateTime.now().microsecondsSinceEpoch}';
     const body = 'درخواست تازه از برنامه';
     final receipt = await signed.createTicket(subject, body, operation);
-    expect(receipt, isNotNull);
-    final id = receipt!['id'], reference = receipt['reference'];
+    final id = receipt['id'], reference = receipt['reference'];
     expect(receipt['status'], 'باز');
-    expect((await signed.createTicket(subject, body, operation))?['id'], id);
+    expect((await signed.createTicket(subject, body, operation))['id'], id);
     final otherLogin = await guest.login('reader', 'Noviman-demo-2026!');
     final reopened = Api(origin, token: otherLogin['token'] as String);
     addTearDown(() async {
@@ -99,7 +98,7 @@ void main() {
 
     final previous = await signed.read(owned, CancelToken());
     expect(previous.before, isNotEmpty);
-    final next = previous.after!.singleWhere((v) => v.groupId == owned.groupId);
+    final next = previous.after.singleWhere((v) => v.groupId == owned.groupId);
     expect(next.locked, isTrue);
     final path = 'translations/${next.id}/unlock';
     final quote = await signed.get(path);

@@ -261,10 +261,9 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
 
   Future<void> writeTicket() async {
     if (session.id == null || mutating) return;
-    final api = session.api, previous = rows.map((r) => r['id'] as int).toSet();
+    final api = session.api;
     var operation = operationId();
     (String, String)? sentDraft;
-    var acceptedWithoutReceipt = false;
     Json? receipt;
     setState(() => mutating = true);
     try {
@@ -285,26 +284,13 @@ class _FeaturePageState extends ConsumerState<FeaturePage>
             }
             final nextDraft = (draft.subject, draft.body);
             if (sentDraft != nextDraft && sentDraft != null) {
-              if (acceptedWithoutReceipt) {
-                throw const ApiProblem(
-                  'درخواست قبلی پذیرفته شده است. برای پیگیری، موضوع و متن اولیه را برگردانید.',
-                );
-              }
               operation = operationId();
             }
             sentDraft = nextDraft;
-            if (!acceptedWithoutReceipt) {
-              receipt = await api.createTicket(
-                draft.subject,
-                draft.body,
-                operation,
-              );
-              acceptedWithoutReceipt = receipt == null;
-            }
-            receipt ??= await api.findSubmittedTicket(
+            receipt = await api.createTicket(
               draft.subject,
               draft.body,
-              previous,
+              operation,
             );
           },
         ),
