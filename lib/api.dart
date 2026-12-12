@@ -140,6 +140,7 @@ class Api {
   final Dio images = Dio(
     BaseOptions(
       followRedirects: false,
+      receiveDataWhenStatusError: false,
       connectTimeout: const Duration(seconds: 12),
       receiveTimeout: const Duration(seconds: 20),
       headers: {'Accept': 'image/webp'},

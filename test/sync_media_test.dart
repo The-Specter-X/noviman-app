@@ -210,7 +210,11 @@ void main() {
               DioException.badResponse(
                 statusCode: 410,
                 requestOptions: request,
-                response: Response(requestOptions: request, statusCode: 410),
+                response: Response(
+                  requestOptions: request,
+                  statusCode: 410,
+                  data: ResponseBody.fromBytes([], 410),
+                ),
               ),
             );
             return;
