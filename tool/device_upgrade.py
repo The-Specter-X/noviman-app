@@ -31,7 +31,10 @@ class Catalog(BaseHTTPRequestHandler):
         elif path == "/api/v1/novels/1":
             body = json.dumps(NOVEL).encode()
         elif path == "/api/v1/translations/1/content":
-            body = json.dumps(dict(id=1, revision=1, body=TEXT)).encode()
+            body = json.dumps(dict(
+                id=1, revision=1, body=TEXT,
+                neighbors=dict(before=[], after=[]),
+            )).encode()
         elif path == "/assets/covers/1.svg":
             body = b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="48"><rect width="32" height="48" fill="#775588"/></svg>'
         else:
