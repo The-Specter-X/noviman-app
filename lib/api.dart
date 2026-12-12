@@ -62,9 +62,29 @@ class Variant {
   bool get locked => price > 0 && !owned;
 }
 
+// Only the authenticated Noviman API supplies signed panel URLs. Never
+// resolve them against the API origin or use the account client for them.
+Uri signedPanelUri(String value) {
+  final u = Uri.tryParse(value);
+  if (u == null ||
+      u.scheme != 'https' ||
+      u.host.isEmpty ||
+      u.userInfo.isNotEmpty ||
+      u.hasFragment ||
+      u.port != 443 ||
+      !RegExp(r'^/[a-zA-Z0-9_/-]+\.webp$').hasMatch(u.path) ||
+      !RegExp(r'^[A-Za-z0-9_-]{22}$')
+          .hasMatch(u.queryParameters['md5'] ?? '') ||
+      int.tryParse(u.queryParameters['expires'] ?? '') == null) {
+    throw const ApiProblem('نشانی تصویر معتبر نیست.');
+  }
+  return u;
+}
+
 class Panel {
   Panel.from(Json j)
-    : id = j['id'] as int,
+    : url = j['url'] == null ? null : signedPanelUri(j['url'] as String),
+      id = j['id'] as int,
       width = j['width'] as int,
       height = j['height'] as int {
     if (width < 1 || height < 1 || width * height > 16000000) {
@@ -72,6 +92,7 @@ class Panel {
     }
   }
   final int id, width, height;
+  final Uri? url;
 }
 
 class Chapter {
@@ -81,11 +102,11 @@ class Chapter {
     this.body, {
     this.segments = const [],
     this.position,
-    this.before,
-    this.after,
+    this.before = const [],
+    this.after = const [],
   });
   final Json? position;
-  final List<Variant>? before, after;
+  final List<Variant> before, after;
   final List<Panel> segments;
   final Variant variant;
   final int revision;
@@ -116,6 +137,40 @@ class Api {
       );
   final Uri origin;
   final Dio client;
+  final Dio images = Dio(
+    BaseOptions(
+      followRedirects: false,
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 20),
+      headers: {'Accept': 'image/webp'},
+    ),
+  );
+
+  Future<List<Panel>> renewPanels(Chapter chapter, CancelToken token) async {
+    final data = await _json(
+      'translations/${chapter.variant.id}/segments/${chapter.revision}/links',
+      cancel: token,
+    );
+    final renewed = (data['segments'] as List)
+        .cast<Json>()
+        .map(Panel.from)
+        .toList();
+    if (data['revision'] != chapter.revision ||
+        renewed.length != chapter.segments.length) {
+      throw const ApiProblem('نسخهٔ فصل تغییر کرده است.');
+    }
+    for (var i = 0; i < renewed.length; i++) {
+      final a = renewed[i], b = chapter.segments[i];
+      if (a.id != b.id ||
+          a.width != b.width ||
+          a.height != b.height ||
+          a.url == null ||
+          a.url?.origin != b.url?.origin) {
+        throw const ApiProblem('مشخصات تصویر تغییر کرده است.');
+      }
+    }
+    return renewed;
+  }
 
   Future<Json> _json(
     String path, {
@@ -162,12 +217,12 @@ class Api {
       segments.isEmpty ? json['body'] as String : '',
       segments: segments,
       position: json['position'] as Json?,
-      before: (json['neighbors']?['before'] as List?)
-          ?.cast<Json>()
+      before: (json['neighbors']['before'] as List)
+          .cast<Json>()
           .map(Variant.from)
           .toList(),
-      after: (json['neighbors']?['after'] as List?)
-          ?.cast<Json>()
+      after: (json['neighbors']['after'] as List)
+          .cast<Json>()
           .map(Variant.from)
           .toList(),
     );
@@ -175,7 +230,7 @@ class Api {
 
   Future<Json> get(String path, {Map<String, dynamic>? query}) async =>
       (await client.get<Json>(path, queryParameters: query)).data!;
-  Future<Json?> createTicket(
+  Future<Json> createTicket(
     String subject,
     String body,
     String operation,
@@ -183,7 +238,6 @@ class Api {
     final response = await client.post<Object?>(
       'tickets',
       data: {'subject': subject, 'body': body, 'operation': operation},
-      options: Options(headers: {'Prefer': 'return=representation'}),
     );
     final row = response.data;
     if (row is Json &&
@@ -194,31 +248,7 @@ class Api {
         row['status'] is String) {
       return row;
     }
-    // A previous Go release acknowledged writes with 204 and no receipt.
-    if (response.statusCode == 204) return null;
     throw const ApiProblem('سرور شمارهٔ پیگیری معتبری برنگرداند.');
-  }
-
-  Future<Json> findSubmittedTicket(
-    String subject,
-    String body,
-    Set<int> previous,
-  ) async {
-    final list = await get('tickets');
-    final matches = (list['data'] as List)
-        .cast<Json>()
-        .where((r) => !previous.contains(r['id']) && r['subject'] == subject)
-        .toList();
-    if (matches.length == 1) {
-      final row = matches.single,
-          thread = await get('tickets/${matches.single['id']}');
-      if ((thread['data'] as List).cast<Json>().firstOrNull?['body'] == body) {
-        return row;
-      }
-    }
-    throw const ApiProblem(
-      'سرور درخواست را پذیرفت اما شمارهٔ پیگیری هنوز در فهرست نیست. برای بررسی دوباره، ارسال را بزنید.',
-    );
   }
 
   Future<Json> position(int id, Json? mark) async {
@@ -237,21 +267,18 @@ class Api {
     await client.delete<void>('session');
   }
 
-  void close() => client.close(force: true);
+  void close() {
+    client.close(force: true);
+    images.close(force: true);
+  }
 }
 
 String problem(Object? error) {
   if (error is ApiProblem) return error.message;
   if (error is DioException) {
-    final payload = error.response?.data;
     if (error.response?.statusCode == 403 &&
         error.requestOptions.path == 'session') {
       return 'برای ورود به حساب کارکنان از وب‌سایت استفاده کنید.';
-    }
-    if (error.response?.statusCode == 403 &&
-        payload is Map &&
-        payload['message'] == 'ایمیل را تأیید کنید') {
-      return 'برای انجام این کار ایمیل خود را تأیید کنید.';
     }
     return switch (error.response?.statusCode) {
       401 =>

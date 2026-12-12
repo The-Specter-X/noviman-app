@@ -4,7 +4,7 @@ Noviman is a Flutter reader with a Persian interface for the [Noviman Go backend
 
 ## Accounts
 
-Use 3–30 English letters, digits or underscores for a username. New passwords must contain 10–128 visible ASCII characters, including an uppercase letter, a lowercase letter, a digit and a symbol. The server enforces these rules. Readers verify their address with an email link. Staff enroll a TOTP app on the website and use the website for every sign-in.
+Use 3–30 English letters, digits or underscores for a username. New passwords must contain 10–128 visible ASCII characters, including an uppercase letter, a lowercase letter, a digit and a symbol. The server enforces these rules. Readers can sign in with a username or email address. Changing the email requires the current password and takes effect immediately. Email ownership is unverified and email recovery is unavailable. Staff enroll a TOTP app on the website and use the website for every sign-in.
 
 ## Install on a phone
 
@@ -70,7 +70,11 @@ flutter test tool/live_reader_test.dart --dart-define=NOVIMAN_TEST_ORIGIN=http:/
 
 The Android workflow also checks an in-place upgrade and a fresh reinstall on API 24 and 35. The Go integration workflow starts an isolated PostgreSQL service and tests against the public Go repository. The local integration test needs only a running demo backend.
 
-Verified readers can report series and individual comments. A report stays editable if submission fails. Staff sign-in and review tools are available on the website. Signed-in chapter responses include the current reading position. The app falls back to the position endpoint for older servers.
+Signed-in readers can report series and individual comments. A report stays editable if submission fails. Staff sign-in and review tools are available on the website. Signed-in chapter responses include the current reading position.
+
+## Private comic delivery
+
+The API can return IP-bound, expiring Parspack HTTPS links for prepared panels. The app downloads those directly with a separate HTTP client that has no account token and follows no redirects. After an expired link or network change, the app requests one fresh batch from the API and checks the chapter revision and panel identities. The signing key and upload credentials stay off the phone. Chapters served from the Go server use its authenticated segment endpoint.
 
 ## Signed updates
 

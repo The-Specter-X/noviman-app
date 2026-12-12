@@ -124,7 +124,6 @@ void main() {
           onRequest: (request, handler) {
             Object data;
             if (request.method == 'POST') {
-              expect(request.headers['Prefer'], 'return=representation');
               expect(request.data['subject'], 'پیگیری');
               expect(request.data['body'], 'متن تیکت');
               expect(request.data['operation'], isNotEmpty);
@@ -229,37 +228,45 @@ void main() {
   );
 
   testWidgets(
-    'email verification is offered only for an unverified current address',
+    'email change requires the account password and sends one update',
     (tester) async {
       final session = Session(Uri.parse('https://test.invalid'))..id = 7;
       addTearDown(session.api.close);
-      var verified = false;
+      var updates = 0;
       session.api.client.interceptors.add(
         InterceptorsWrapper(
-          onRequest: (r, h) => h.resolve(
-            Response(
-              requestOptions: r,
-              data: {'email': 'reader@example.test', 'verified': verified},
-            ),
-          ),
+          onRequest: (request, handler) {
+            expect(request.method, 'PUT');
+            expect(request.path, 'account');
+            expect(request.data, {
+              'action': 'email',
+              'email': 'new@example.test',
+              'current_password': 'UserPass!1',
+            });
+            updates++;
+            handler.resolve(
+              Response<void>(requestOptions: request, statusCode: 204),
+            );
+          },
         ),
       );
       await tester.pumpWidget(
         ProviderScope(
           overrides: [sessionProvider.overrideWithValue(session)],
-          child: app(const EmailSettings()),
+          child: app(const AccountForm(AccountAction.email)),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('درخواست پیوند تأیید ایمیل'), findsOneWidget);
-      verified = true;
-      await tester.tap(find.byTooltip('به‌روزرسانی'));
-      await tester.pumpAndSettle();
-      expect(find.text('درخواست پیوند تأیید ایمیل'), findsNothing);
-      await tester.tap(find.text('تغییر نشانی ایمیل'));
-      await tester.pumpAndSettle();
       expect(find.text('ایمیل جدید'), findsOneWidget);
       expect(find.text('رمز عبور فعلی'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'new@example.test',
+      );
+      await tester.enterText(find.byType(TextFormField).last, 'UserPass!1');
+      await tester.tap(find.text('ثبت'));
+      await tester.pumpAndSettle();
+      expect(updates, 1);
     },
   );
 

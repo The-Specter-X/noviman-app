@@ -39,7 +39,14 @@ class PreviewApi extends Api {
   Future<Chapter> read(Variant variant, CancelToken cancel) async {
     attempts.add(variant.id);
     if (!online) throw const ApiProblem('ارتباط قطع شده است.');
-    return Chapter(variant, 1, 'متن فصل ${variant.id}');
+    final choices = variants.map(Variant.from);
+    return Chapter(
+      variant,
+      1,
+      'متن فصل ${variant.id}',
+      before: choices.where((v) => v.number == variant.number - 1).toList(),
+      after: choices.where((v) => v.number == variant.number + 1).toList(),
+    );
   }
 }
 

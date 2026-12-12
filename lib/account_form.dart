@@ -23,7 +23,7 @@ bool validNewPassword(String text) =>
     RegExp('[0-9]').hasMatch(text) &&
     RegExp('[^A-Za-z0-9]').hasMatch(text);
 
-enum AccountAction { register, recovery, phone, password, email }
+enum AccountAction { register, phone, password, email }
 
 class AccountForm extends ConsumerStatefulWidget {
   const AccountForm(this.action, {super.key});
@@ -48,8 +48,6 @@ class _AccountFormState extends ConsumerState<AccountForm> {
       switch (widget.action) {
         case AccountAction.register:
           await session.api.client.post<void>('register', data: values);
-        case AccountAction.recovery:
-          await session.api.client.post<void>('recovery', data: values);
         case AccountAction.phone:
           await session.api.client.put<void>(
             'account',
@@ -93,7 +91,6 @@ class _AccountFormState extends ConsumerState<AccountForm> {
         'password',
         'password_confirmation',
       ],
-      AccountAction.recovery => ['email'],
       AccountAction.phone => ['phone', 'current_password'],
       AccountAction.email => ['email', 'current_password'],
       AccountAction.password => [
@@ -114,7 +111,6 @@ class _AccountFormState extends ConsumerState<AccountForm> {
       appBar: AppBar(
         title: Text(switch (widget.action) {
           AccountAction.register => 'ثبت نام',
-          AccountAction.recovery => 'بازیابی رمز',
           AccountAction.password => 'تغییر رمز عبور',
           AccountAction.phone => 'تغییر تلفن همراه',
           AccountAction.email => 'تغییر نشانی ایمیل',
@@ -193,135 +189,4 @@ class _AccountFormState extends ConsumerState<AccountForm> {
       ),
     );
   }
-}
-
-class EmailSettings extends ConsumerStatefulWidget {
-  const EmailSettings({super.key});
-  @override
-  ConsumerState<EmailSettings> createState() => _EmailSettingsState();
-}
-
-class _EmailSettingsState extends ConsumerState<EmailSettings>
-    with WidgetsBindingObserver {
-  late Future<Json> account = ref.read(sessionProvider).api.account();
-  bool sending = false;
-  String? notice;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) refresh();
-  }
-
-  void refresh() {
-    final next = ref.read(sessionProvider).api.account();
-    setState(() {
-      account = next;
-    });
-  }
-
-  Future<void> verify() async {
-    if (sending) return;
-    setState(() {
-      sending = true;
-      notice = null;
-    });
-    try {
-      await ref
-          .read(sessionProvider)
-          .api
-          .client
-          .post<void>('account/verification');
-      if (mounted) setState(() => notice = 'درخواست پیوند تأیید ثبت شد.');
-    } catch (e) {
-      if (mounted) setState(() => notice = problem(e));
-    } finally {
-      if (mounted) setState(() => sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text('تغییر و تأیید نشانی ایمیل'),
-      actions: [
-        IconButton(
-          tooltip: 'به‌روزرسانی',
-          onPressed: refresh,
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: FutureBuilder<Json>(
-        future: account,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return Center(
-              child: TextButton(
-                onPressed: refresh,
-                child: Text('${problem(snap.error)} · تلاش دوباره'),
-              ),
-            );
-          }
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final info = snap.requireData;
-          return ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Text('نشانی فعلی', style: Theme.of(context).textTheme.labelLarge),
-              SelectableText(
-                info['email'] as String,
-                textDirection: TextDirection.ltr,
-              ),
-              Text(info['verified'] == true ? 'تأیید شده' : 'تأیید نشده'),
-              if (info['verified'] == false)
-                OutlinedButton(
-                  onPressed: sending ? null : verify,
-                  child: Text('درخواست پیوند تأیید ایمیل'),
-                ),
-              if (info['pending_email'] case final String email) ...[
-                const SizedBox(height: 16),
-                Text('در انتظار تأیید نشانی جدید'),
-                SelectableText(email, textDirection: TextDirection.ltr),
-              ],
-              const SizedBox(height: 20),
-              Text(
-                'تا زمان تأیید ایمیل جدید، نشانی فعلی برای ورود فعال می‌ماند.',
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: () async {
-                  final changed = await Navigator.of(context).push<bool>(
-                    MaterialPageRoute(
-                      builder: (_) => const AccountForm(AccountAction.email),
-                    ),
-                  );
-                  if (mounted && changed == true) {
-                    notice = 'درخواست تغییر ثبت شد. پیوند تأیید را در ایمیل جدید باز کنید.';
-                    refresh();
-                  }
-                },
-                child: Text('تغییر نشانی ایمیل'),
-              ),
-              if (notice != null)
-                Semantics(liveRegion: true, child: Text(notice!)),
-            ],
-          );
-        },
-      ),
-    ),
-  );
 }

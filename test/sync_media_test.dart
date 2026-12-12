@@ -58,14 +58,14 @@ void main() {
         'fraction': .2,
         'complete': false,
       };
-      await store.pull(owner, 1, api, position: position);
+      await store.applyPosition(owner, 1, position);
       expect((await store.read(owner, 1))?.offset, 12);
       await store.save(owner, 1, const Mark(1, 58, 88, false, fraction: .88));
-      await store.pull(owner, 1, api, position: position);
+      await store.applyPosition(owner, 1, position);
       expect((await store.read(owner, 1))?.offset, 58);
       expect(api.reads, 0);
-      await store.pull(owner, 2, api);
-      expect(api.reads, 1);
+      await store.applyPosition(owner, 2, null);
+      expect(api.reads, 0);
     },
   );
 
@@ -100,7 +100,7 @@ void main() {
     const guest = 'https://test.invalid/guest';
     await store.save(guest, 42, const Mark(1, 10, 10, false));
     await store.flush(guest, api);
-    await store.pull(guest, 42, api);
+    await store.applyPosition(guest, 42, null);
     expect(api.sent, hasLength(3));
     expect((await store.read(alice, 42))?.offset, 21);
     final bookApi = Api(api.origin);
@@ -158,6 +158,106 @@ void main() {
     expect(await read(), svg);
     expect(hits, 3);
   });
+  test('Parspack panels use isolated HTTPS and renew once on expiry', () async {
+    const resource =
+        'dl.example.test/comics/abc/1.webp?md5=0123456789012345678901&expires=';
+    for (final prefix in ['http://', 'https://user@', 'https://:password@']) {
+      expect(
+        () => signedPanelUri('${prefix}${resource}42'),
+        throwsA(isA<ApiProblem>()),
+      );
+    }
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    final api = Api(
+      Uri.parse('https://api.example.test'),
+      token: 'account-token',
+    );
+    addTearDown(api.close);
+    Json panel(int expiry) => {
+      'id': 2,
+      'width': 100,
+      'height': 100,
+      'url': 'https://$resource$expiry',
+    };
+    final chapter = Chapter(
+      Variant.from({
+        'id': 16,
+        'number': 1,
+        'group_id': 1,
+        'group': 'ماه',
+        'title': 'تصویر',
+        'owned': true,
+        'price': 10,
+      }),
+      3,
+      '',
+      segments: [Panel.from(panel(42))],
+    );
+    final seen = <String>[];
+    api.images.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          expect(
+            request.headers.keys.map((k) => k.toLowerCase()),
+            isNot(contains('authorization')),
+          );
+          expect(request.followRedirects, isFalse);
+          final expiry = request.uri.queryParameters['expires']!;
+          seen.add(expiry);
+          if (expiry == '42') {
+            handler.reject(
+              DioException.badResponse(
+                statusCode: 410,
+                requestOptions: request,
+                response: Response(requestOptions: request, statusCode: 410),
+              ),
+            );
+            return;
+          }
+          final bytes = base64Decode(
+            'UklGRkwAAABXRUJQVlA4IEAAAACwBQCdASpkAGQAPm02mUmkIyKhIKgAgA2JaW7hc+AAY2upvcReWAa6m9xF5YBrqb3EXlgGngAA/v+DYAAAAAAA',
+          );
+          handler.resolve(
+            Response(
+              requestOptions: request,
+              statusCode: 200,
+              data: ResponseBody.fromBytes(bytes, 200),
+            ),
+          );
+        },
+      ),
+    );
+    api.client.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          expect(request.headers['Authorization'], 'Bearer account-token');
+          expect(request.path, 'translations/16/segments/3/links');
+          handler.resolve(
+            Response(
+              requestOptions: request,
+              statusCode: 200,
+              data: {
+                'revision': 3,
+                'segments': [panel(77)],
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final session = await ComicSession.open(
+      api,
+      chapter,
+      0,
+      CancelToken(),
+      temporaryRoot: root,
+    );
+    expect(seen, ['42', '77']);
+    expect(session.received.length, 1);
+    session.dispose();
+  });
+
   test('the open comic retains received bytes, retries missing panels and cleans its private directory', () async {
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));

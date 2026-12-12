@@ -20,6 +20,7 @@ class ComicSession extends ChangeNotifier {
   ComicSession._(this.api, this.chapter, this.directory);
   final Api api;
   final Chapter chapter;
+  late List<Panel> _panels = chapter.segments;
   final Directory directory;
   final cancel = CancelToken();
   final received = <int, File>{};
@@ -87,19 +88,40 @@ class ComicSession extends ChangeNotifier {
   }
 
   Future<void> fetch(int index, CancelToken token) async {
-    final panel = chapter.segments[index],
-        file = File('${directory.path}/$index.webp');
+    final file = File('${directory.path}/$index.webp');
     if (await file.exists()) {
       received[index] = file;
       return;
     }
     final partial = File('${file.path}.part');
-    await api.client.download(
-      'translations/${chapter.variant.id}/segments/${chapter.revision}/${panel.id}',
-      partial.path,
-      cancelToken: token,
-      options: Options(headers: {'Accept': 'image/webp'}),
-    );
+    final panel = _panels[index];
+    if (panel.url == null) {
+      await api.client.download(
+        'translations/${chapter.variant.id}/segments/${chapter.revision}/${panel.id}',
+        partial.path,
+        cancelToken: token,
+        options: Options(headers: {'Accept': 'image/webp'}),
+      );
+    } else {
+      try {
+        await api.images.downloadUri(
+          panel.url!,
+          partial.path,
+          cancelToken: token,
+        );
+      } on DioException catch (e) {
+        // IP changes and expired URLs require a new authorization. Refresh
+        // the whole batch once, without recording a second chapter visit.
+        if (![403, 410].contains(e.response?.statusCode) || token.isCancelled)
+          rethrow;
+        _panels = await api.renewPanels(chapter, token);
+        await api.images.downloadUri(
+          _panels[index].url!,
+          partial.path,
+          cancelToken: token,
+        );
+      }
+    }
     if (token.isCancelled || cancel.isCancelled) {
       throw const ApiProblem('دریافت متوقف شد.');
     }

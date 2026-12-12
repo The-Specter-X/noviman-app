@@ -459,10 +459,20 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   }
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      snap.hasData
-                          ? 'موجودی کیف پول · ${persianNumber(snap.requireData['balance'] as int)} سکه'
-                          : 'دریافت موجودی…',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (snap.data?['email'] case final String address)
+                          SelectableText(
+                            address,
+                            textDirection: TextDirection.ltr,
+                          ),
+                        Text(
+                          snap.hasData
+                              ? 'موجودی کیف پول · ${persianNumber(snap.requireData['balance'] as int)} سکه'
+                              : 'دریافت موجودی…',
+                        ),
+                      ],
                     ),
                   );
                 },
@@ -477,11 +487,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             ],
             for (final option
                 in s.id == null
-                    ? [
-                        ('ثبت نام', AccountAction.register),
-                        ('بازیابی رمز', AccountAction.recovery),
-                      ]
+                    ? [('ثبت نام', AccountAction.register)]
                     : [
+                        ('تغییر نشانی ایمیل', AccountAction.email),
                         ('تغییر رمز عبور', AccountAction.password),
                         ('تغییر تلفن همراه', AccountAction.phone),
                       ])
@@ -490,29 +498,19 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   final ok = await Navigator.of(context).push<bool>(
                     MaterialPageRoute(builder: (_) => AccountForm(option.$2)),
                   );
-                  if (ok == true && context.mounted) {
-                    message(context, switch (option.$2) {
-                      AccountAction.register =>
-                        'حساب ساخته شد. ایمیل تأیید را بررسی و وارد حساب شوید.',
-                      AccountAction.recovery => 'اگر حسابی وجود داشته باشد، پیوند بازیابی ارسال می‌شود.',
-                      _ => 'تغییر ذخیره شد.',
-                    });
+                  if (ok != true || !context.mounted) return;
+                  if (option.$2 == AccountAction.email && s.id != null) {
+                    setState(() => account = s.api.account());
                   }
+                  message(context, switch (option.$2) {
+                    AccountAction.register => 'حساب ساخته شد. وارد حساب شوید.',
+                    AccountAction.email => 'نشانی جدید برای ورود فعال شد.',
+                    _ => 'تغییر ذخیره شد.',
+                  });
                 },
                 child: Text(option.$1),
               ),
             if (s.id != null) ...[
-              TextButton(
-                onPressed: () async {
-                  await pushScreen(context, const EmailSettings());
-                  if (mounted) {
-                    setState(() {
-                      account = s.api.account();
-                    });
-                  }
-                },
-                child: Text('تغییر و تأیید نشانی ایمیل'),
-              ),
               if (error != null) failure(context),
               const SizedBox(height: 20),
               FilledButton(
