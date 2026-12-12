@@ -163,7 +163,7 @@ void main() {
         'dl.example.test/comics/abc/1.webp?md5=0123456789012345678901&expires=';
     for (final prefix in ['http://', 'https://user@', 'https://:password@']) {
       expect(
-        () => signedPanelUri('${prefix}${resource}42'),
+        () => signedPanelUri('$prefix${resource}42'),
         throwsA(isA<ApiProblem>()),
       );
     }

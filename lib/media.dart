@@ -112,8 +112,9 @@ class ComicSession extends ChangeNotifier {
       } on DioException catch (e) {
         // IP changes and expired URLs require a new authorization. Refresh
         // the whole batch once, without recording a second chapter visit.
-        if (![403, 410].contains(e.response?.statusCode) || token.isCancelled)
+        if (![403, 410].contains(e.response?.statusCode) || token.isCancelled) {
           rethrow;
+        }
         _panels = await api.renewPanels(chapter, token);
         await api.images.downloadUri(
           _panels[index].url!,
