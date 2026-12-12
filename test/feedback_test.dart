@@ -33,6 +33,31 @@ class PaletteStore implements LocalStore {
 }
 
 void main() {
+  test('ASCII usernames and new password composition agree with Go', () {
+    for (final s in ['Abc_123', 'User', 'a1b']) {
+      expect(validUsername(s), isTrue);
+    }
+    for (final s in ['aa', 'no space', 'نام', 'aKb', 'abc۱', 'a' * 31]) {
+      expect(validUsername(s), isFalse);
+    }
+    for (final s in ['Aa1234567!', 'Bb#'.padRight(128, '0'), 'Password@9']) {
+      expect(validNewPassword(s), isTrue);
+    }
+    for (final s in [
+      'onlylower1!',
+      'ONLYUPPER1!',
+      'NoDigitsHere@',
+      'MissingSymbol1',
+      'Aa123456!',
+      'Aa1234567!ی',
+      'A1234b! 6789',
+      'Aa123456!۱',
+      'A!a'.padRight(129, '0'),
+    ]) {
+      expect(validNewPassword(s), isFalse);
+    }
+  });
+
   testWidgets(
     'the report composer addresses only the chosen series or comment',
     (tester) async {

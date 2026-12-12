@@ -2,6 +2,10 @@
 
 Noviman is a Flutter reader with a Persian interface for the [Noviman Go backend](https://github.com/The-Specter-X/noviman-go). Readers can browse novels and segmented comics, compare translations, keep bookmarks and reading progress, and participate in discussions. The website and app share the same accounts and translation entitlements. Readers can purchase translations with existing wallet coins. External wallet top-ups are disabled on the preview server.
 
+## Accounts
+
+Use 3–30 English letters, digits or underscores for a username. New passwords must contain 10–128 visible ASCII characters, including an uppercase letter, a lowercase letter, a digit and a symbol. The server enforces these rules. Readers verify their address with an email link. Staff enroll a TOTP app on the website and use the website for every sign-in.
+
 ## Install on a phone
 
 Open [Android releases](https://github.com/The-Specter-X/noviman-app/releases) on the phone, sign into GitHub with repository access, download the phone preview APK and tap it to install. Android may ask you to allow this download source to install apps. The phone preview uses Wi-Fi or mobile data to reach `https://medisonjan.ir` directly. The Go server serves the API under `/api/v1`. Guest browsing works as soon as the deployment exposes its public catalog. Sign into a reader account for account features.

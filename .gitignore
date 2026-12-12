@@ -51,9 +51,4 @@ app.*.map.json
 *.jks
 *.keystore
 *.p12
-
-# Never commit release material
-*.p12
-*.jks
-*.keystore
 key.properties

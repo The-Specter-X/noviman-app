@@ -9,6 +9,20 @@ import 'package:dio/dio.dart';
 
 import 'api.dart';
 
+const usernameHelp = '۳ تا ۳۰ نویسه از حروف و ارقام انگلیسی یا زیرخط (_)';
+const newPasswordHelp =
+    '۱۰ تا ۱۲۸ نویسهٔ انگلیسی، دست‌کم یک حرف بزرگ، یک حرف کوچک، یک رقم و یک نماد مانند @ یا #، بدون فاصله';
+
+bool validUsername(String text) =>
+    RegExp(r'^[a-zA-Z0-9_]{3,30}$').hasMatch(text);
+
+bool validNewPassword(String text) =>
+    RegExp(r'^[!-~]{10,128}$').hasMatch(text) &&
+    RegExp('[A-Z]').hasMatch(text) &&
+    RegExp('[a-z]').hasMatch(text) &&
+    RegExp('[0-9]').hasMatch(text) &&
+    RegExp('[^A-Za-z0-9]').hasMatch(text);
+
 enum AccountAction { register, recovery, phone, password, email }
 
 class AccountForm extends ConsumerStatefulWidget {
@@ -120,6 +134,16 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                       labels[f]!,
                       child: TextFormField(
                         enabled: !busy,
+                        decoration: InputDecoration(
+                          helperText: switch (f) {
+                            'username' => usernameHelp,
+                            'password' => newPasswordHelp,
+                            _ => null,
+                          },
+                          helperMaxLines: 6,
+                          errorMaxLines: 6,
+                        ),
+                        enableSuggestions: false,
                         obscureText: f.contains('password'),
                         autocorrect: false,
                         textDirection: TextDirection.ltr,
@@ -142,8 +166,11 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                           if (f != 'phone' && (v == null || v.isEmpty)) {
                             return 'این فیلد الزامی است.';
                           }
-                          if (f == 'password' && (v?.length ?? 0) < 10) {
-                            return 'حداقل ۱۰ نویسه وارد کنید.';
+                          if (f == 'username' && !validUsername(v!)) {
+                            return usernameHelp;
+                          }
+                          if (f == 'password' && !validNewPassword(v!)) {
+                            return newPasswordHelp;
                           }
                           if (f == 'password_confirmation' &&
                               v != values['password']) {
