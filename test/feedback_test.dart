@@ -212,6 +212,19 @@ void main() {
       expect(find.text('پوستهٔ برنامه'), findsNothing);
       await tester.enterText(find.byType(TextField).first, 'reader');
       await tester.enterText(find.byType(TextField).last, 'incorrect');
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('نمایش رمز عبور'));
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('پنهان کردن رمز عبور'));
+      await tester.pump();
+      await tester.showKeyboard(find.byType(TextField).last);
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       final error = find.text(
@@ -267,6 +280,48 @@ void main() {
       await tester.tap(find.text('ثبت'));
       await tester.pumpAndSettle();
       expect(updates, 1);
+    },
+  );
+
+  testWidgets(
+    'sign out elsewhere confirms password and keeps the local account',
+    (tester) async {
+      final session = Session(Uri.parse('https://test.invalid'))..id = 7;
+      addTearDown(session.api.close);
+      var requests = 0;
+      session.api.client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requests++;
+            expect(request.method, 'PUT');
+            expect(request.path, 'account');
+            expect(request.data, {
+              'action': 'revoke_others',
+              'current_password': 'UserPass!1',
+            });
+            handler.resolve(
+              Response<void>(requestOptions: request, statusCode: 204),
+            );
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sessionProvider.overrideWithValue(session)],
+          child: app(const AccountForm(AccountAction.revokeOthers)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final submit = find.widgetWithText(FilledButton, signOutOthers);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(requests, 0);
+      expect(find.text('این فیلد الزامی است.'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), 'UserPass!1');
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(session.id, 7);
     },
   );
 

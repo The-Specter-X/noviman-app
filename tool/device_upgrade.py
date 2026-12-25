@@ -118,7 +118,7 @@ if __name__ == "__main__":
     # Stage the full replacement before asking the package manager to update.
     adb("install", "--no-streaming", "-r", sys.argv[2], timeout=360)
     launch()
-    assert_saved(8)
+    assert_saved(9)
     adb("uninstall", PACKAGE)
     adb("install", sys.argv[2], timeout=360)
     adb("shell", "settings", "put", "system", "font_scale", "1.3")
@@ -128,5 +128,5 @@ if __name__ == "__main__":
     (output / "reader.png").write_bytes(adb("exec-out","screencap","-p"))
     (output / "meminfo.txt").write_bytes(adb("shell","dumpsys","meminfo",PACKAGE))
     (output / "gfxinfo.txt").write_bytes(adb("shell","dumpsys","gfxinfo",PACKAGE))
-    assert_saved(8)
+    assert_saved(9)
     server.shutdown()

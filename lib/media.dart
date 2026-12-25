@@ -37,6 +37,7 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
   late int page = widget.session.focus, furthest = widget.mark?.furthest ?? 0;
   late final pages = PageController(initialPage: page);
   bool saveError = false;
+  int? lastSaved;
   @override
   void initState() {
     super.initState();
@@ -44,7 +45,13 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
     widget.session.fill();
   }
 
+  // Wait for a decoded frame. A loading placeholder or failed download
+  // should never advance the saved position, even on pause or exit.
+  final decoded = <int>{};
   Future<void> save({bool exiting = false}) async {
+    if (!mounted || lastSaved == page || !decoded.contains(page)) return;
+    final saving = page;
+    lastSaved = saving;
     final c = widget.session.chapter;
     final fraction = page / max(1, c.segments.length - 1);
     furthest = max(furthest, (fraction * 100).round());
@@ -61,7 +68,13 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
         ),
       );
     } catch (_) {
+      if (lastSaved != saving) return;
+      lastSaved = null;
       if (!exiting && mounted && !saveError) setState(() => saveError = true);
+      return;
+    }
+    if (mounted && saveError && lastSaved == saving) {
+      setState(() => saveError = false);
     }
   }
 
@@ -105,6 +118,7 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
                   onPageChanged: (i) {
                     setState(() => page = i);
                     session.focus = i;
+                    session.fill();
                     save();
                   },
                   itemBuilder: (context, i) {
@@ -127,7 +141,16 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
                                 MediaQuery.devicePixelRatioOf(context))
                             .ceil(),
                       ),
-                      retry: () => session.retry(i),
+                      key: ValueKey(i),
+                      shown: () {
+                        if (!mounted) return;
+                        decoded.add(i);
+                        if (i == page) save();
+                      },
+                      retry: () {
+                        decoded.remove(i);
+                        session.retry(i);
+                      },
                       label: 'تصویر ${persianNumber(i + 1)}',
                     );
                   },
@@ -158,6 +181,8 @@ class _ComicReaderState extends State<ComicReader> with WidgetsBindingObserver {
 
 class _PrivatePanel extends StatefulWidget {
   const _PrivatePanel({
+    super.key,
+    required this.shown,
     required this.file,
     required this.width,
     required this.retry,
@@ -166,13 +191,14 @@ class _PrivatePanel extends StatefulWidget {
   final File file;
   final int width;
   final String label;
-  final VoidCallback retry;
+  final VoidCallback retry, shown;
   @override
   State<_PrivatePanel> createState() => _PrivatePanelState();
 }
 
 class _PrivatePanelState extends State<_PrivatePanel> {
   ImageProvider? current;
+  bool reported = false;
   @override
   void dispose() {
     current?.evict();
@@ -192,6 +218,15 @@ class _PrivatePanelState extends State<_PrivatePanel> {
     }
     return Image(
       image: provider,
+      frameBuilder: (context, child, frame, _) {
+        if (frame != null && !reported) {
+          reported = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) widget.shown();
+          });
+        }
+        return child;
+      },
       fit: BoxFit.contain,
       semanticLabel: widget.label,
       errorBuilder: (_, _, _) => Notice('تصویر در دسترس نیست.', widget.retry),

@@ -23,7 +23,27 @@ bool validNewPassword(String text) =>
     RegExp('[0-9]').hasMatch(text) &&
     RegExp('[^A-Za-z0-9]').hasMatch(text);
 
-enum AccountAction { register, phone, password, email }
+const signOutOthers = 'خروج از دستگاه‌های دیگر';
+
+class PasswordVisibility extends StatelessWidget {
+  const PasswordVisibility({
+    required this.visible,
+    required this.toggle,
+    super.key,
+  });
+  final bool visible;
+  final VoidCallback toggle;
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: visible ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور',
+    onPressed: toggle,
+    icon: Icon(
+      visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+    ),
+  );
+}
+
+enum AccountAction { register, phone, password, email, revokeOthers }
 
 class AccountForm extends ConsumerStatefulWidget {
   const AccountForm(this.action, {super.key});
@@ -33,6 +53,7 @@ class AccountForm extends ConsumerStatefulWidget {
 }
 
 class _AccountFormState extends ConsumerState<AccountForm> {
+  final visible = <String>{};
   final values = <String, String>{};
   final form = GlobalKey<FormState>();
   bool busy = false;
@@ -48,6 +69,11 @@ class _AccountFormState extends ConsumerState<AccountForm> {
       switch (widget.action) {
         case AccountAction.register:
           await session.api.client.post<void>('register', data: values);
+        case AccountAction.revokeOthers:
+          await session.api.client.put<void>(
+            'account',
+            data: {...values, 'action': 'revoke_others'},
+          );
         case AccountAction.phone:
           await session.api.client.put<void>(
             'account',
@@ -91,6 +117,7 @@ class _AccountFormState extends ConsumerState<AccountForm> {
         'password',
         'password_confirmation',
       ],
+      AccountAction.revokeOthers => ['current_password'],
       AccountAction.phone => ['phone', 'current_password'],
       AccountAction.email => ['email', 'current_password'],
       AccountAction.password => [
@@ -110,6 +137,7 @@ class _AccountFormState extends ConsumerState<AccountForm> {
     return Scaffold(
       appBar: AppBar(
         title: Text(switch (widget.action) {
+          AccountAction.revokeOthers => signOutOthers,
           AccountAction.register => 'ثبت نام',
           AccountAction.password => 'تغییر رمز عبور',
           AccountAction.phone => 'تغییر تلفن همراه',
@@ -123,6 +151,13 @@ class _AccountFormState extends ConsumerState<AccountForm> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
+                if (widget.action == AccountAction.revokeOthers)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 20),
+                    child: Text(
+                      'با وارد کردن رمز فعلی، از حساب خود در سایر مرورگرها و دستگاه‌ها خارج می‌شوید. این دستگاه وارد حساب می‌ماند.',
+                    ),
+                  ),
                 for (final f in fields)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -131,6 +166,14 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                       child: TextFormField(
                         enabled: !busy,
                         decoration: InputDecoration(
+                          suffixIcon: f.contains('password')
+                              ? PasswordVisibility(
+                                  visible: visible.contains(f),
+                                  toggle: () => setState(() {
+                                    if (!visible.remove(f)) visible.add(f);
+                                  }),
+                                )
+                              : null,
                           helperText: switch (f) {
                             'username' => usernameHelp,
                             'password' => newPasswordHelp,
@@ -140,7 +183,8 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                           errorMaxLines: 6,
                         ),
                         enableSuggestions: false,
-                        obscureText: f.contains('password'),
+                        obscureText:
+                            f.contains('password') && !visible.contains(f),
                         autocorrect: false,
                         textDirection: TextDirection.ltr,
                         autofillHints: [
@@ -180,7 +224,13 @@ class _AccountFormState extends ConsumerState<AccountForm> {
                 if (error != null) Text(error!),
                 FilledButton(
                   onPressed: busy ? null : submit,
-                  child: Text(busy ? 'لطفاً صبر کنید…' : 'ثبت'),
+                  child: Text(
+                    busy
+                        ? 'لطفاً صبر کنید…'
+                        : widget.action == AccountAction.revokeOthers
+                        ? signOutOthers
+                        : 'ثبت',
+                  ),
                 ),
               ],
             ),

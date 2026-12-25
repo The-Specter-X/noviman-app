@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,6 +32,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
     if (session.id == null) return;
     WidgetsBinding.instance.addObserver(this);
     updates = store.changes.stream.where((o) => o == owner).listen((_) {
+      if (!active || retry != null) return;
       timer ??= Timer(const Duration(seconds: 2), () {
         timer = null;
         flush();
@@ -73,6 +75,8 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       again = true;
       return;
     }
+    timer?.cancel();
+    timer = null;
     running = true;
     try {
       do {
@@ -82,8 +86,20 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
       retry?.cancel();
       retry = null;
       retrySeconds = 8;
-    } catch (_) {
+    } catch (e) {
       if (mounted && active && session.owner == owner) {
+        // Scrolling can keep producing SQLite changes during an outage.
+        // Coalesce them once and respect the server's backoff window.
+        timer?.cancel();
+        timer = null;
+        if (e is DioException) {
+          final wait = int.tryParse(
+            e.response?.headers.value('retry-after') ?? '',
+          );
+          if (wait != null && wait > retrySeconds) {
+            retrySeconds = wait.clamp(8, 300);
+          }
+        }
         retry ??= Timer(Duration(seconds: retrySeconds), () {
           retry = null;
           retrySeconds = (retrySeconds * 2).clamp(8, 120);
@@ -98,7 +114,7 @@ class _ForegroundSyncState extends ConsumerState<ForegroundSync>
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     active = s == AppLifecycleState.resumed;
-    if (active) flush();
+    if (active && retry == null) flush();
   }
 
   @override

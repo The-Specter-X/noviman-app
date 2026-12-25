@@ -17,11 +17,13 @@ import 'package:noviman/reader.dart';
 import 'package:noviman/reader_controls.dart';
 import 'package:noviman/reading_repository.dart';
 import 'package:noviman/session.dart';
+import 'package:noviman/sync.dart';
 import 'package:noviman/ui_text.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 final origin = Uri.parse('https://reader.invalid');
-const owner = 'https://reader.invalid/7';
+const identity = 'afefa3ec-33b9-4bf1-9ae3-ac1ddd6dabf0';
+const owner = 'https://reader.invalid/account/$identity';
 const credentialKey = 'session:https://reader.invalid';
 
 final translation = Variant.from({
@@ -63,6 +65,33 @@ class SearchApi extends Api {
   }
 }
 
+class OutageStore implements LocalStore {
+  int attempts = 0;
+  @override
+  final changes = StreamController<String>.broadcast();
+  @override
+  Future<void> flush(String owner, Api api) async {
+    attempts++;
+    if (attempts == 1) {
+      final request = RequestOptions(path: 'progress');
+      throw DioException.badResponse(
+        statusCode: 503,
+        requestOptions: request,
+        response: Response(
+          requestOptions: request,
+          statusCode: 503,
+          headers: Headers.fromMap({
+            'retry-after': ['25'],
+          }),
+        ),
+      );
+    }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class FailingStore implements LocalStore {
   @override
   Future<Mark?> read(String owner, int translation) async =>
@@ -84,6 +113,32 @@ void reject(RequestOptions r, RequestInterceptorHandler h, int status) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('local edits during an outage cannot bypass Retry-After', (
+    tester,
+  ) async {
+    final db = OutageStore(), session = Session(origin)..id = 7;
+    addTearDown(session.api.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sessionProvider.overrideWithValue(session),
+          storeProvider.overrideWithValue(db),
+        ],
+        child: const ForegroundSync(child: SizedBox()),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 8; i++) {
+      db.changes.add(session.owner);
+      await tester.pump(const Duration(seconds: 3));
+    }
+    expect(db.attempts, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(db.attempts, 2);
+    await tester.pumpWidget(const SizedBox());
+    await db.changes.close();
+  });
+
   test('Persian, Arabic and ASCII chapter numbers have the same limits', () {
     for (final input in ['۱۲۳', ' ١٢٣ ', '1۲٣', '123']) {
       expect(chapterNumber(input), 123);
@@ -126,9 +181,15 @@ void main() {
 
   test('an invalid local credential is discarded and only signed 401 ends a session', () async {
     final session = Session(origin);
+    sqfliteFfiInit();
+    final db = LocalStore(
+      path: inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
     addTearDown(() => session.api.close());
     FlutterSecureStorage.setMockInitialValues({credentialKey: '{'});
-    await session.restore();
+    await session.restore(db);
     expect(await session.storage.read(key: credentialKey), isNull);
     expect(session.id, isNull);
     FlutterSecureStorage.setMockInitialValues({
@@ -136,9 +197,10 @@ void main() {
         'id': 7,
         'username': 'Reader',
         'token': 'demo',
+        'account_key': identity,
       }),
     });
-    await session.restore();
+    await session.restore(db);
     expect(session.owner, owner);
     final ended = Completer<void>();
     session.addListener(() => ended.complete());

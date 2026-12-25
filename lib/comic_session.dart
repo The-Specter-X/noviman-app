@@ -19,6 +19,26 @@ class ComicSession extends ChangeNotifier {
   Object? error;
   bool downloading = false, foreground = true;
   int focus = 0;
+  static const ahead = 4;
+  static const _softLimit = 4 * 1024 * 1024;
+  final _sizes = <int, int>{};
+
+  // Keep the open chapter's received files. Never wrap around and
+  // download the entire chapter when resuming near its end.
+  int? _nextPanel() {
+    if (!received.containsKey(focus)) return focus;
+    var bytes = 0;
+    for (var i = focus + 1; i < _panels.length && i <= focus + ahead; i++) {
+      if (bytes >= _softLimit) break;
+      if (!received.containsKey(i)) return i;
+      bytes += _sizes[i] ?? 0;
+    }
+    if (focus > 0 && bytes < _softLimit && !received.containsKey(focus - 1)) {
+      return focus - 1;
+    }
+    return null;
+  }
+
   static Future<Directory> root() async =>
       Directory('${(await getTemporaryDirectory()).path}/comic-session');
   static Future<void> sweep() async {
@@ -117,6 +137,7 @@ class ComicSession extends ChangeNotifier {
   }) async {
     final file = File('${directory.path}/$index.webp');
     if (await file.exists()) {
+      _sizes[index] = await file.length();
       received[index] = file;
       return;
     }
@@ -139,6 +160,7 @@ class ComicSession extends ChangeNotifier {
       if (token.isCancelled || cancel.isCancelled) {
         throw const ApiProblem('دریافت متوقف شد.');
       }
+      _sizes[index] = await partial.length();
       received[index] = await partial.rename(file.path);
     } catch (_) {
       try {
@@ -153,25 +175,21 @@ class ComicSession extends ChangeNotifier {
   Future<void> fill() async {
     if (downloading || cancel.isCancelled || !foreground) return;
     downloading = true;
-    error = null;
     try {
-      var cursor = focus;
-      var initialFocus = focus;
-      while (received.length < chapter.segments.length &&
-          foreground &&
-          !cancel.isCancelled) {
-        if (initialFocus != focus) {
-          initialFocus = focus;
-          cursor = focus;
+      while (foreground && !cancel.isCancelled) {
+        final index = _nextPanel();
+        if (index == null) break;
+        final target = focus;
+        error = null;
+        try {
+          await fetch(index, cancel);
+        } catch (e) {
+          if (focus != target) continue;
+          error = e;
+          break;
         }
-        if (!received.containsKey(cursor)) {
-          await fetch(cursor, cancel);
-          if (!cancel.isCancelled) notifyListeners();
-        }
-        cursor = (cursor + 1) % chapter.segments.length;
+        if (!cancel.isCancelled && index == focus) notifyListeners();
       }
-    } catch (e) {
-      error = e;
     } finally {
       downloading = false;
       if (!cancel.isCancelled) notifyListeners();
@@ -179,6 +197,7 @@ class ComicSession extends ChangeNotifier {
   }
 
   Future<void> retry(int index) async {
+    _sizes.remove(index);
     final old = received.remove(index);
     try {
       if (old != null && await old.exists()) await old.delete();
@@ -198,6 +217,7 @@ class ComicSession extends ChangeNotifier {
   void dispose() {
     cancel.cancel();
     received.clear();
+    _sizes.clear();
     directory.delete(recursive: true).catchError((Object _) => directory);
     super.dispose();
   }

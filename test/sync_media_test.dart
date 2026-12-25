@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noviman/api.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:noviman/session.dart';
 import 'package:noviman/local_store.dart';
 import 'package:noviman/comic_session.dart';
 import 'package:noviman/cover_cache.dart';
@@ -37,6 +39,90 @@ class PositionApi extends Api {
 }
 
 void main() {
+  const identity = 'afefa3ec-33b9-4bf1-9ae3-ac1ddd6dabf0';
+  test('only a verified device upgrades numeric history, even after an interrupted migration', () async {
+    sqfliteFfiInit();
+    final db = LocalStore(
+      path: inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final host = Uri.parse('http://127.0.0.1:${server.port}');
+    final key = 'session:${host.origin}',
+        old = '${host.origin}/7',
+        account = '${host.origin}/account/$identity';
+    final legacy = jsonEncode({
+      'id': 7,
+      'username': 'Reader',
+      'token': 'old-token',
+    });
+    await db.recordOpen(old, 42, 17, 1);
+    await db.save(old, 17, const Mark(1, 582, 70, true));
+    await db.setBookmark(old, 42, true, 12);
+    await db.setPreferences(old, 23, 1.8);
+    await db.recordOpen('${host.origin}/guest', 42, 90, 1);
+    var code = 503, id = 7, hits = 0;
+    server.listen((request) async {
+      hits++;
+      expect(request.uri.path, '/api/v1/account');
+      expect(request.headers.value('authorization'), 'Bearer old-token');
+      request.response.statusCode = code;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({'id': id, 'username': 'Reader', 'account_key': identity}),
+      );
+      await request.response.close();
+    });
+    final session = Session(host);
+    addTearDown(() => session.api.close());
+    FlutterSecureStorage.setMockInitialValues({key: legacy});
+    await expectLater(session.restore(db), throwsA(isA<DioException>()));
+    expect(await session.storage.read(key: key), legacy);
+    code = 401;
+    await session.restore(db);
+    expect(session.expired, isTrue);
+    expect(await session.storage.read(key: key), isNull);
+    code = 200;
+    id = 8;
+    FlutterSecureStorage.setMockInitialValues({key: legacy});
+    await session.restore(db);
+    expect(session.id, isNull);
+    expect(await db.last(account, 42), isNull);
+    expect(await db.last(old, 42), 17);
+    id = 7;
+    FlutterSecureStorage.setMockInitialValues({key: legacy});
+    await session.restore(db);
+    expect(session.owner, account);
+    await db.migrateOwner(old, account);
+    expect(await db.last(old, 42), isNull);
+    expect(await db.last(account, 42), 17);
+    expect((await db.read(account, 17))?.offset, 582);
+    expect((await db.preferences(account)).font, 23);
+    expect((await db.bookmark(account, 42))?['dirty'], 1);
+    expect(await db.last('${host.origin}/guest', 42), 90);
+    final again = Session(host);
+    addTearDown(() => again.api.close());
+    await again.restore(db);
+    expect(again.owner, session.owner);
+    expect(hits, 4); // no extra network on a normal launch
+    final reused = Session(host);
+    addTearDown(() => reused.api.close());
+    FlutterSecureStorage.setMockInitialValues({
+      key: jsonEncode({
+        'id': 7,
+        'username': 'Reader',
+        'token': 'new-token',
+        'account_key': '47a1212d-b51d-4095-a113-e9e1d54d246a',
+      }),
+    });
+    await reused.restore(db);
+    expect(reused.owner, isNot(account));
+    expect(await db.last(reused.owner, 42), isNull);
+    expect(await db.bookmark(reused.owner, 42), isNull);
+  });
+
   test(
     'chapter positions avoid an extra request and keep unsent edits',
     () async {
@@ -133,14 +219,21 @@ void main() {
     addTearDown(() => http.close(force: true));
     final origin = Uri.parse('http://127.0.0.1:${http.port}');
     var hits = 0;
-    var bad = true;
+    var bad = true, oversized = false;
     final svg = utf8.encode(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>',
     );
     http.listen((r) async {
       hits++;
       expect(r.uri.path, '/assets/covers/8.svg');
-      r.response.add(bad ? utf8.encode('<html>error</html>') : svg);
+      expect(r.headers.value('Authorization'), isNull);
+      r.response.add(
+        oversized
+            ? List.filled(CoverCache.maxCoverBytes + 1, 0)
+            : bad
+            ? utf8.encode('<html>error</html>')
+            : svg,
+      );
       await r.response.close();
     });
     Future<List<int>> read() => CoverCache.read(
@@ -157,7 +250,18 @@ void main() {
     final f = root.listSync(recursive: true).whereType<File>().single;
     await f.writeAsString('<html>old cached error</html>');
     expect(await read(), svg);
+    expect(hits, 2); // warm memory hit, no file access
+    CoverCache.clearMemory();
+    expect(await read(), svg);
     expect(hits, 3);
+    CoverCache.clearMemory();
+    expect(await read(), svg); // cold process, warm disk
+    expect(hits, 3);
+    CoverCache.clearMemory();
+    await f.delete();
+    oversized = true;
+    await expectLater(read(), throwsA(isA<ApiProblem>()));
+    expect(await f.exists(), isFalse);
   });
   test('comic manifests respect Go import limits and stable panel IDs', () {
     const valid = {'id': 42, 'width': 1080, 'height': 1600};
@@ -355,5 +459,40 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(await session.directory.exists(), false);
+
+    hits.clear();
+    final long = Chapter(
+      chapter.variant,
+      3,
+      '',
+      segments: [
+        for (var i = 1; i <= 2000; i++)
+          Panel.from({'id': i, 'width': 100, 'height': 100}),
+      ],
+    );
+    final rolling = await ComicSession.open(
+      api,
+      long,
+      0,
+      CancelToken(),
+      temporaryRoot: root,
+    );
+    await Future.wait([rolling.fill(), rolling.fill()]);
+    expect(hits, [1, 2, 3, 4, 5]);
+    rolling.foreground = false;
+    rolling.focus = 99;
+    await rolling.fill();
+    expect(hits, hasLength(5));
+    rolling.foreground = true;
+    await rolling.fill();
+    expect(hits.skip(5), [100, 101, 102, 103, 104, 99]);
+    rolling.focus = 1999;
+    await rolling.fill();
+    expect(hits.skip(11), [2000, 1999]);
+    rolling.focus = 0;
+    await rolling.fill();
+    expect(hits, hasLength(13));
+    expect(await rolling.received[0]!.readAsBytes(), bytes);
+    rolling.dispose();
   });
 }
