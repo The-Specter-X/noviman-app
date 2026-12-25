@@ -41,6 +41,8 @@ void main() {
         signed.close();
       }
     });
+    expect(credentials['account_key'], isA<String>());
+    expect((await signed.account())['account_key'], credentials['account_key']);
     final operation =
         '896a04d8-1234-4c67-bc25-${(DateTime.now().microsecondsSinceEpoch & 0xffffffffffff).toRadixString(16).padLeft(12, '0')}';
     final subject = 'پیگیری ${DateTime.now().microsecondsSinceEpoch}';

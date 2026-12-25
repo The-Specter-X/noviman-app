@@ -31,7 +31,7 @@ class LocalStore {
   Future<Database> _open() async => factory.openDatabase(
     path ?? '${await factory.getDatabasesPath()}/noviman.db',
     options: OpenDatabaseOptions(
-      version: 8,
+      version: 9,
       onCreate: (db, _) async {
         await db.execute(
           'CREATE TABLE marks (owner TEXT NOT NULL, translation INTEGER NOT NULL, revision INTEGER NOT NULL, offset INTEGER NOT NULL, furthest INTEGER NOT NULL, complete INTEGER NOT NULL, fraction REAL NOT NULL DEFAULT 0, PRIMARY KEY(owner, translation))',
@@ -43,6 +43,7 @@ class LocalStore {
         await addParagraphs(db);
         await createAppearance(db);
         await addOpenTime(db);
+        await indexPending(db);
       },
       onUpgrade: (db, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -61,9 +62,42 @@ class LocalStore {
         if (oldVersion == 7) {
           await db.execute('DROP TABLE IF EXISTS app_locale');
         }
+        if (oldVersion < 9) await indexPending(db);
       },
     ),
   );
+  // Most rows are already synced. Keep the two hot queue lookups
+  // proportional to the number of pending edits instead of reading history.
+  static Future<void> indexPending(Database db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS pending_positions ON marks(owner,translation) WHERE dirty=1 AND revision>0',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS pending_bookmarks ON bookmarks(owner,novel) WHERE dirty=1',
+    );
+  }
+
+  /// Called only after the server verifies an existing device token.
+  /// A crash before secure storage is updated can safely replay this.
+  Future<void> migrateOwner(String previous, String current) async {
+    await (await _database).transaction((tx) async {
+      for (final table in const [
+        'marks',
+        'bookmarks',
+        'recent',
+        'preferences',
+      ]) {
+        await tx.update(
+          table,
+          {'owner': current},
+          where: 'owner=?',
+          whereArgs: [previous],
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
+  }
+
   final changes = StreamController<String>.broadcast();
   static Future<void> createAppearance(Database db) => db.execute(
     'CREATE TABLE appearance (id INTEGER PRIMARY KEY CHECK(id=1), palette TEXT NOT NULL)',

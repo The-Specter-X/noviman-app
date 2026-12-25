@@ -19,13 +19,25 @@ void main() {
       'CREATE TABLE app_locale(id INTEGER PRIMARY KEY,language TEXT)',
     );
     await db.execute("INSERT INTO app_locale VALUES(1,'en')");
+    await db.execute('DROP INDEX pending_bookmarks');
+    await db.execute('DROP INDEX pending_positions');
     await db.setVersion(7);
     await db.close();
     store = LocalStore(factory: databaseFactoryFfi, path: path);
     expect(await store.last('account', 8), 3);
     await store.close();
     final check = await databaseFactoryFfi.openDatabase(path);
-    expect(await check.getVersion(), 8);
+    expect(await check.getVersion(), 9);
+    for (final entry in {
+      'marks': 'dirty=1 AND revision>0',
+      'bookmarks': 'dirty=1',
+    }.entries) {
+      final plan = await check.rawQuery(
+        'EXPLAIN QUERY PLAN SELECT * FROM ${entry.key} WHERE owner=? AND ${entry.value}',
+        ['account'],
+      );
+      expect(plan.single['detail'], contains('pending_'));
+    }
     expect(
       await check.rawQuery(
         "SELECT name FROM sqlite_master WHERE name='app_locale'",

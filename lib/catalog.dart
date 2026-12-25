@@ -1,6 +1,7 @@
 import 'ui_text.dart';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +36,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   void initState() {
     super.initState();
     catalog = CatalogController(ref.read(sessionProvider).api);
+    scroll.addListener(loadNearEnd);
     catalog.refresh();
   }
 
@@ -44,6 +46,22 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     search.dispose();
     scroll.dispose();
     super.dispose();
+  }
+
+  void loadNearEnd() {
+    // At most one extra page on a forward scroll. Keep the explicit
+    // load-more and retry buttons available to assistive technology.
+    if (!scroll.hasClients ||
+        !catalog.more ||
+        catalog.busy ||
+        catalog.error != null) {
+      return;
+    }
+    if (scroll.offset > 0 &&
+        scroll.position.extentAfter < 360 &&
+        scroll.position.userScrollDirection == ScrollDirection.reverse) {
+      catalog.next();
+    }
   }
 
   Future<void> submit([Json? filters]) {
@@ -226,6 +244,29 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                           ),
                         ),
                       ),
+                      if (catalog.filters.isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '${persianNumber(catalog.filters.length)} فیلتر فعال',
+                                  style: Theme.of(context).textTheme.labelLarge,
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => submit(const {}),
+                                  icon: const Icon(
+                                    Icons.filter_alt_off_outlined,
+                                  ),
+                                  label: const Text('پاک کردن فیلترها'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       if (featured)
                         SliverToBoxAdapter(
                           child: _Spotlight(catalog.items.first),
@@ -469,6 +510,7 @@ class AccountScreen extends ConsumerStatefulWidget {
 }
 
 class _AccountScreenState extends ConsumerState<AccountScreen> {
+  bool visible = false;
   final username = TextEditingController(), password = TextEditingController();
   bool busy = false;
   String? error;
@@ -552,7 +594,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 'رمز عبور',
                 child: TextField(
                   controller: password,
-                  obscureText: true,
+                  obscureText: !visible,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.visiblePassword,
+                  decoration: InputDecoration(
+                    suffixIcon: PasswordVisibility(
+                      visible: visible,
+                      toggle: () => setState(() => visible = !visible),
+                    ),
+                  ),
                   textDirection: TextDirection.ltr,
                   autofillHints: const [AutofillHints.password],
                   onSubmitted: (_) {
@@ -614,6 +665,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                         ('تغییر نشانی ایمیل', AccountAction.email),
                         ('تغییر رمز عبور', AccountAction.password),
                         ('تغییر تلفن همراه', AccountAction.phone),
+                        (signOutOthers, AccountAction.revokeOthers),
                       ])
               TextButton(
                 onPressed: () async {
@@ -627,6 +679,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   message(context, switch (option.$2) {
                     AccountAction.register => 'حساب ساخته شد. وارد حساب شوید.',
                     AccountAction.email => 'نشانی جدید برای ورود فعال شد.',
+                    AccountAction.revokeOthers =>
+                      'از حساب در دستگاه‌های دیگر خارج شدید.',
                     _ => 'تغییر ذخیره شد.',
                   });
                 },

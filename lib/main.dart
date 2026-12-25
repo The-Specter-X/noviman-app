@@ -10,8 +10,10 @@ import 'catalog.dart';
 import 'common_widgets.dart';
 import 'detail.dart';
 import 'comic_session.dart';
+import 'cover_cache.dart';
 import 'sync.dart';
 import 'session.dart';
+import 'local_store.dart';
 
 export 'appearance.dart' show readerTheme;
 
@@ -26,12 +28,28 @@ class Bootstrap extends StatefulWidget {
   State<Bootstrap> createState() => _BootstrapState();
 }
 
-class _BootstrapState extends State<Bootstrap> {
+class _BootstrapState extends State<Bootstrap> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didHaveMemoryPressure() => CoverCache.clearMemory();
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  final store = LocalStore();
   late Future<Session> loading = load();
   Future<Session> load() async {
     final session = Session(apiOrigin(configuredOrigin, debug: kDebugMode));
     await ComicSession.sweep();
-    await session.restore();
+    await session.restore(store);
     return session;
   }
 
@@ -42,7 +60,10 @@ class _BootstrapState extends State<Bootstrap> {
       if (snapshot.hasData) {
         final session = snapshot.requireData;
         return ProviderScope(
-          overrides: [sessionProvider.overrideWithValue(session)],
+          overrides: [
+            sessionProvider.overrideWithValue(session),
+            storeProvider.overrideWithValue(store),
+          ],
           child: ListenableBuilder(
             listenable: session,
             builder: (context, _) =>
